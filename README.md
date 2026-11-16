@@ -6,7 +6,7 @@ The private hosted site is a **simulated demonstration**. Real UDP collection an
 
 ## Screenshots
 
-Both screenshots use simulated traffic and illustrative endpoint names in the dark theme.
+All screenshots use simulated traffic and illustrative endpoint names in the dark theme.
 
 ### Overview
 
@@ -19,6 +19,23 @@ Throughput, flow counts, traffic trends, and protocol distribution at a glance.
 Collector health, export integrity counters, and template visibility.
 
 ![SimpleFlow diagnostics with accepted datagrams, decoded flows, sequence gaps, and template counters](docs/screenshots/diagnostics.jpg)
+
+### Conversation
+
+Both directions of an IPFIX bidirectional export, with independent counters and TCP flags.
+
+![SimpleFlow paired conversation with forward and reverse direction details](docs/screenshots/conversation.jpg)
+
+## What is new in 2.0
+
+- Explicit softflowd IPFIX sequence compatibility and recent diagnostic counters.
+- Server-side flow search, pagination, and complete filtered CSV exports.
+- Endpoint profiles and paired bidirectional conversation pages.
+- Independent database readers, queued batch ingestion, and 30-day summary history.
+- Chart interval selection, previous-period comparisons, ASN rankings, and saved views.
+- JSON configuration, macOS/Linux user service setup, health checks, and local alert events.
+
+See [the operating guide](docs/operations.md) for pfSense setup, configuration, upgrades, services, and API details.
 
 ## Start collecting
 
@@ -33,7 +50,7 @@ Replace `10.10.0.1` with the exporter's **source IPv4 address**. Configure the r
 If the default ports are occupied, choose alternatives:
 
 ```sh
-python3 collector.py --exporter 10.10.0.1 --udp-port 22055 --http-port 8765
+python3 collector.py --exporter 10.10.0.1 --udp-port 22055 --http-port 8765 --sequence-mode softflowd
 ```
 
 Use comma-separated internal CIDRs for direction classification. Defaults are RFC 1918 ranges. IPv6 flow endpoints are supported in templates; UDP exporter transport currently uses IPv4.
@@ -53,7 +70,9 @@ Alternatively add `?demo=1` to a local dashboard URL. Demo mode is visibly label
 Use the **Theme** selector in the top bar to choose Light, Dark, or System. Your choice is saved in this browser and applies across all views. System follows your operating system’s appearance.
 
 - **Overview:** average throughput, peak receipt-bucket bandwidth, flow-direction and exported-record counts, bytes, packets, source counts, interactive traffic charts, protocol mix, top source addresses, and inferred services. Click protocols, services, or talkers to filter the explorer.
-- **Flow explorer:** IP/hostname/port/protocol/origin-AS/organization search, protocol/direction/service filters, byte sorting, pagination, CSV export, and a detailed record drawer.
+- **Flow explorer:** IP/hostname/port/protocol/origin-AS/organization search, protocol/direction/service filters, byte sorting, pagination, CSV export, CIDR/origin-AS/port/TCP-flag filters, saved views, and complete filtered CSV export.
+- **Endpoints and conversations:** per-endpoint traffic history, peers, services, observed times, and both directions of one bidirectional export.
+- **History:** 30-day summary counters, independent of raw-flow retention.
 - **Interfaces:** exported input/output ifIndex and observed average ingress/egress rates. Capacity, device interface names, and operational status require SNMP and are not collected. Friendly interface names in the demo are illustrative.
 - **Exporter:** single-source identity, accepted formats, freshness, internal networks, retention, and startup guidance.
 - **Diagnostics:** valid-source datagram count, decoded records, malformed datagrams, estimated sequence gaps, rejected sources, options record count, cache contents, and restart/reordering counters. Counters reset on service restart; stored flows persist.
@@ -80,9 +99,9 @@ Format references: [Cisco NetFlow datagram formats](https://www.cisco.com/c/en/u
 - Flow counts represent normalized **directions**, not unique concurrent sessions. An RFC 5103 bidirectional record produces two rows linked by a conversation ID; both directions contribute their own counters to totals. The overview also shows the original exported-record count. Sequence tracking counts original wire records. Zero-counter reverse directions remain visible. A long flow may be exported multiple times; there is no deduplication. Data collected before reverse-field support cannot recover its missing reverse counters.
 - Missing scalar fields currently display as zero; missing flow duration, sampling, or prefixes display as unavailable. Next hop displays unavailable when absent.
 - Sequence gaps estimate missing **packets for v9** and missing **records for v5/IPFIX**. UDP reordering/restarts can affect the estimate. An IPFIX unknown-template set clears the expected sequence count until a decodable message arrives.
-- SQLite retains the most recent **250,000 records or 24 hours**, whichever is reached first. Retention cleanup runs on ingestion, at most once a minute. The row cap can be exceeded between cleanups. Use `--retention-hours` for 1–720 hours. Data lives in `.data/flows.sqlite3` and is excluded from source publication.
-- Dashboard aggregation covers retained records within the chosen window. The explorer and CSV export expose the newest 2,000 records in that window; a banner indicates truncation. CSV from the explorer respects current filters. The demo contains 2,400 synthetic records.
-- This is a lightweight collector, not a distributed/high-throughput flow warehouse. It uses a single decoder thread with synchronous SQLite writes. Throughput has not been load-benchmarked, and kernel UDP drops are not counted. No alerts, GeoIP, SNMP polling, or packet capture are performed by the collector.
+- SQLite retains the most recent **250,000 records or 24 hours**, whichever is reached first. Retention cleanup runs on ingestion, at most once a minute. The row cap can be exceeded between cleanups. Use `--retention-hours` for 1–720 hours and `--max-records` to change the cap. Five-minute summaries are retained for 30 days independently. Data lives in `.data/flows.sqlite3` and is excluded from source publication.
+- Dashboard aggregation covers retained records within the chosen window. The explorer queries all matching retained records with server-side pagination. CSV streams all matching records. The overview previews the newest 50 records. The demo contains 2,400 synthetic records.
+- This is a lightweight collector, not a distributed/high-throughput flow warehouse. A bounded queue separates UDP receipt from batched decode/storage; API readers use independent WAL connections. Synthetic timings are documented in the operating guide; sustained UDP throughput is not guaranteed. Queue drops are counted, while kernel UDP drops are not measured. Local health alerts are supported. GeoIP, SNMP polling, and packet capture are not collected.
 
 ## Endpoint intelligence
 
@@ -98,13 +117,14 @@ Reverse DNS and BGP origin lookups run in bounded background workers. Flow inges
 
 Set the export destination to the collector machine's LAN IP, select UDP port `22055` when using the alternate startup command above, and choose IPFIX. Bidirectional exports (`softflowd -b`) are supported for IPv4 and IPv6. Templates must refresh periodically; after restarting the collector, data received before its template is skipped and counted under unknown-template sets.
 
-The flow drawer links to the opposite direction when both rows are in the explorer's current window. softflowd can export a shared conversation lifetime; it is labeled explicitly. Reverse TCP flags and counters are kept separate. softflowd can also populate input and output with the same observation ifIndex, so adding those two interface rates counts the same observation twice; overall traffic totals do not use that sum.
+The conversation page retrieves both retained directions even when they are on different explorer pages. softflowd can export a shared conversation lifetime; it is labeled explicitly. Reverse TCP flags and counters are kept separate. softflowd can also populate input and output with the same observation ifIndex, so adding those two interface rates counts the same observation twice; overall traffic totals do not use that sum.
 
 ## Verify locally
 
 ```sh
 python3 -m unittest discover -s tests -v
 node --check dist/app.js
+node --check dist/workspace.js
 node tests/test_frontend.cjs
 ```
 
@@ -118,4 +138,4 @@ python3 send_sample.py --port 22055 --packets 20
 
 Open **http://127.0.0.1:8765** without `?demo=1` to inspect the received synthetic packets through the live pipeline. Use a separate `--db` path for testing when preserving production data matters.
 
-The web frontend is buildless (`dist/index.html`, `dist/styles.css`, `dist/app.js`). The API is `GET /api/snapshot?minutes=60`; accepted ranges are 15, 60, 360, and 1440 minutes. Fonts load from Google Fonts with local system fallbacks.
+The web frontend is buildless (`dist/index.html`, `dist/styles.css`, `dist/app.js`). The API is `GET /api/snapshot?minutes=60`; ranges span 1 minute to 30 days, with explicit start/end intervals supported. Additional investigation APIs are documented in the operating guide. Fonts load from Google Fonts with local system fallbacks.

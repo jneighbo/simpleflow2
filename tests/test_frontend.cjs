@@ -4,6 +4,7 @@ const vm = require('node:vm');
 const code = fs.readFileSync('dist/app.js', 'utf8').split("document.addEventListener('click'")[0];
 let output;
 const context = vm.createContext({Intl, Date, URL:{createObjectURL:blob=>{output=blob;return 'blob:test';},revokeObjectURL(){}},Blob,clearTimeout(){},setTimeout(){},document:{createElement(){return {click(){}};},getElementById(){return {textContent:'',classList:{add(){},remove(){}}};}}});
+vm.runInContext(fs.readFileSync('dist/workspace.js','utf8'), context);
 vm.runInContext(code, context);
 vm.runInContext(`state.data={flows:[{id:1,src:'8.8.8.8',dst:'10.0.0.1',srcPort:443,dstPort:12345,bytes:12}],enrichment:{'8.8.8.8':{hostname:'=unsafe.example',asns:[{asn:15169,holder:'<img src=x onerror=evil()>'}],prefix:'8.8.8.0/24',dnsStatus:'resolved',bgpStatus:'resolved'}}};state.view='flows';`, context);
 const html = vm.runInContext("endpointCell('8.8.8.8',443)", context);
@@ -15,7 +16,7 @@ vm.runInContext("state.search='unsafe.example'", context);
 assert.equal(vm.runInContext('filteredFlows().length', context), 1);
 vm.runInContext("state.search='unmatched'", context);
 assert.equal(vm.runInContext('filteredFlows().length', context), 0);
-vm.runInContext("state.search='';exportCSV()", context);
+vm.runInContext("state.search='';downloadDemoCSV()", context);
 (async()=>{
  const csv=await output.text();
  assert(csv.includes('srcOriginAsns'));
@@ -25,5 +26,11 @@ vm.runInContext("state.search='';exportCSV()", context);
  const demo=vm.runInContext('demoData(60)',context);
  assert.equal(demo.flows.length,2400);
  assert.equal(demo.enrichment['198.51.100.42'].source,'Simulated data');
+ assert.equal(demo.totals.exportRecords,1200);
+ for(const row of demo.flows){assert(row.flowRecordId);if(row.protocol!=='TCP')assert.equal(row.flags,0);}
+ vm.runInContext('state.data=demoData(60);state.search="";state.cidr="10.10.0.0/16";state.port="443"',context);
+ assert(vm.runInContext('filteredFlows().filter(demoMatch).length',context)>0);
+ vm.runInContext('state.port="65535"',context);
+ assert.equal(vm.runInContext('filteredFlows().filter(demoMatch).length',context),0);
  console.log('Frontend checks passed: escaping, endpoint search, enriched CSV, and demo data.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

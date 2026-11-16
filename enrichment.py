@@ -197,6 +197,20 @@ class Enricher:
             raise ValueError("Lookup service returned an unsuccessful response")
         return payload["data"]
 
+    def cached_entries(self):
+        """Read existing names/origins without triggering network requests."""
+        with self.lock:
+            rows=self.db.execute("SELECT kind,key,value,updated,expires FROM cache WHERE kind IN ('dns','bgp')").fetchall()
+        result={}
+        for kind,address,raw,updated,expires in rows:
+            value=json.loads(raw)
+            entry=result.setdefault(address,{})
+            entry.update({k:v for k,v in value.items() if k not in ('status','error')})
+            entry['dnsStatus' if kind=='dns' else 'bgpStatus']=value.get('status')
+            entry[kind+'Updated']=updated
+            entry[kind+'Stale']=expires<=time.time()
+        return result
+
     def status(self):
         with self.lock:
             return {"rdns": self.rdns, "asn": self.asn, "pending": len(self.pending), "completed": self.completed,

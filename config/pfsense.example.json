@@ -1,0 +1,16 @@
+{
+  "exporter": "10.10.0.1",
+  "name": "pfSense",
+  "networks": "10.10.0.0/16",
+  "udp_host": "0.0.0.0",
+  "udp_port": 22055,
+  "http_host": "127.0.0.1",
+  "http_port": 8765,
+  "sequence_mode": "softflowd",
+  "retention_hours": 168,
+  "max_records": 1000000,
+  "silence_seconds": 120,
+  "queue_size": 4096,
+  "no_rdns": false,
+  "no_asn": false
+}

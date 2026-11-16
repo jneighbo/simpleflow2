@@ -1,0 +1,164 @@
+import csv
+import io
+import json
+import sqlite3
+import struct
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from collector import Collector, Decoder
+from operations import parse_args, make_handler
+from test_collector import v5, message, flow_set, template, PAYLOAD
+from test_biflow import biflow
+
+PEER=('127.0.0.1',9000)
+
+class SequenceCompatibilityTests(unittest.TestCase):
+    def test_softflowd_end_counter_variable_sizes_and_options(self):
+        d=Decoder('softflowd')
+        for index,(seq,count) in enumerate([(8,7),(17,9),(29,12),(57,28),(85,28),(112,27),(121,9)]):
+            sets=([flow_set(2,template())] if index==0 else [])+[flow_set(256,PAYLOAD*count)]
+            d.decode(message(10,sets,seq=seq),PEER)
+        options=struct.pack('!HHH',257,2,1)+struct.pack('!HHHH',149,4,34,4)
+        d.decode(message(10,[flow_set(3,options),flow_set(257,struct.pack('!II',1,100))],seq=121),PEER)
+        d.decode(message(10,[flow_set(256,PAYLOAD*3)],seq=124),PEER)
+        self.assertEqual(d.stats['sequence_missing_records'],0)
+        self.assertEqual(d.stats['sequence_resets_or_reordering'],0)
+
+    def test_softflowd_loss_wrap_and_one_reordered_packet(self):
+        d=Decoder('softflowd');key=(PEER,10,1)
+        for seq,count in [(0xffffffff,2),(2,3),(1,1),(6,2)]:d._sequence(key,seq,count)
+        self.assertEqual(d.stats['sequence_missing_records'],2)
+        self.assertEqual(d.stats['sequence_resets_or_reordering'],1)
+
+    def test_restart_resynchronizes_after_three_backtracks(self):
+        d=Decoder();key=(PEER,10,1)
+        for seq in [1000,0,1,2,3]:d._sequence(key,seq,1)
+        self.assertEqual(d.stats['sequence_resynchronizations'],1)
+        self.assertEqual(d.stats['sequence_missing_records'],0)
+        self.assertEqual(d.sequences[key],4)
+
+    def test_unknown_template_clears_expectation(self):
+        d=Decoder('softflowd')
+        d.decode(message(10,seq=1),PEER)
+        d.decode(message(10,[flow_set(999,PAYLOAD)],seq=50),PEER)
+        d.decode(message(10,[flow_set(256,PAYLOAD)],seq=51),PEER)
+        self.assertEqual(d.stats['sequence_missing_records'],0)
+        self.assertEqual(d.stats['unknown_template_active'],1)
+
+    def test_standard_options_increment(self):
+        d=Decoder();options=struct.pack('!HHH',257,2,1)+struct.pack('!HHHH',149,4,34,4)
+        d.decode(message(10,[flow_set(3,options),flow_set(257,struct.pack('!II',1,100))],seq=0),PEER)
+        d.decode(message(10,seq=1),PEER)
+        self.assertEqual(d.stats['sequence_missing_records'],0)
+
+class InvestigationTests(unittest.TestCase):
+    def setUp(self):
+        self.folder=tempfile.TemporaryDirectory()
+        self.path=Path(self.folder.name)/'flows.db'
+        self.c=Collector('127.0.0.1',str(self.path),'10.0.0.0/8')
+    def tearDown(self):
+        self.c.db.close();self.folder.cleanup()
+    def seed(self,count=2103):
+        self.c.ingest_batch([(v5(sequence=i),PEER) for i in range(count)])
+
+    def test_full_history_paging_csv_and_exact_totals(self):
+        self.seed();store=self.c.store
+        page=store.query({'limit':50,'offset':2050,'sort':'received'})
+        self.assertEqual(page['total'],2103);self.assertEqual(len(page['flows']),50)
+        csv_rows=list(csv.DictReader(io.StringIO(b''.join(store.csv({})).decode())))
+        self.assertEqual(len(csv_rows),2103)
+        self.assertEqual(len({r['id'] for r in csv_rows}),2103)
+        self.assertEqual(sum(int(r['bytes']) for r in csv_rows),2103*20000)
+        summary=self.c.snapshot();self.assertEqual(len(summary['flows']),50)
+        self.assertEqual(summary['totals']['flows'],2103)
+        self.assertAlmostEqual(sum(b['egress'] for b in summary['series'])*75/8,2103*20000)
+
+    def test_filter_combinations_and_cached_intelligence(self):
+        self.seed(3)
+        intel={'203.0.113.42':dict(hostname='=danger.example',asns=[dict(asn=64500,holder='Example Network')],prefix='203.0.113.0/24')}
+        for filters in [{'q':'danger'},{'q':'AS64500'},{'cidr':'10.0.0.0/8','port':443,'flags':'SYN,ACK','protocol':'TCP'},{'asn':'AS64500'},{'q':'203.0.113.0/24'}]:
+            self.assertEqual(self.c.store.query(filters,intel)['total'],3)
+        for filters in [{'port':53},{'flags':'RST'},{'cidr':'192.168.0.0/16'},{'q':"' OR 1=1 --"},{'asn':64501}]:
+            self.assertEqual(self.c.store.query(filters,intel)['total'],0)
+        data=b''.join(self.c.store.csv({},intel)).decode()
+        self.assertIn("'=danger.example",data)
+        for filters in [{'port':99999},{'flags':'INVALID'},{'cidr':'garbage'},{'start':100,'end':50},{'minutes':'nan'}]:
+            with self.assertRaises(ValueError):self.c.store.query(filters)
+
+    def test_stable_page_anchor_ignores_new_ingestion(self):
+        self.seed(120)
+        first=self.c.store.query({'limit':50})
+        self.c.ingest(v5(sequence=120),PEER)
+        second=self.c.store.query({k:first[k] for k in ('start','end','maxId')}|{'offset':50,'limit':50})
+        self.assertEqual(second['total'],120)
+        self.assertFalse({r['id'] for r in first['flows']} & {r['id'] for r in second['flows']})
+
+    def test_endpoint_and_conversation_retrieve_both_directions(self):
+        self.c.ingest(biflow(),PEER)
+        e=self.c.store.endpoint('10.0.0.7',{})
+        self.assertEqual((e['endpoint']['sent'],e['endpoint']['receivedBytes']),(2000,9000))
+        self.assertEqual(e['peers'][0]['name'],'203.0.113.42')
+        pair=self.c.store.conversation(e['flows'][0]['id'])
+        self.assertTrue(pair['paired']);self.assertEqual(len(pair['records']),2)
+        self.assertIsNone(self.c.store.conversation(99999))
+
+    def test_rollups_survive_raw_expiration_and_restart(self):
+        self.seed(3)
+        self.c.db.execute('DELETE FROM flows');self.c.db.commit()
+        self.assertEqual(self.c.snapshot()['totals']['flows'],0)
+        self.assertEqual(sum(r['flows'] for r in self.c.store.history()['buckets']),3)
+        self.c.db.close();self.c=Collector('127.0.0.1',str(self.path),'10.0.0.0/8')
+        self.assertEqual(sum(r['flows'] for r in self.c.store.history()['buckets']),3)
+
+    def test_reader_transaction_does_not_block_writer(self):
+        self.seed(2)
+        with self.c.store.connect() as reader:
+            reader.execute('BEGIN');reader.execute('SELECT COUNT(*) FROM flows').fetchone()
+            completed=threading.Event()
+            thread=threading.Thread(target=lambda:(self.c.ingest(v5(sequence=2),PEER),completed.set()))
+            thread.start();self.assertTrue(completed.wait(2));thread.join()
+            self.assertEqual(reader.execute('SELECT COUNT(*) FROM flows').fetchone()[0],2)
+        self.assertEqual(self.c.store.query({})['total'],3)
+
+    def test_health_recent_errors_and_recovery(self):
+        self.c.ingest(b'bad',PEER)
+        self.assertIn('decode',[a['id'] for a in self.c.health()['alerts']])
+        self.c.events.clear();self.c.started=time.time()-500
+        self.assertIn('exporter-silent',[a['id'] for a in self.c.health()['alerts']])
+        self.c.ingest(v5(),PEER)
+        self.assertEqual(self.c.health()['alerts'],[])
+
+    def test_storage_errors_are_not_decoder_errors(self):
+        real=self.c.db
+        class FailingDB:
+            def executemany(self,*args):raise sqlite3.OperationalError('disk full')
+            def rollback(self):real.rollback()
+        self.c.db=FailingDB()
+        try:self.c.ingest(v5(),PEER)
+        finally:self.c.db=real
+        self.assertEqual(self.c.stats['storage_errors'],1)
+        self.assertEqual(self.c.stats['malformed_datagrams'],0)
+        self.assertEqual(self.c.stats['storage_dropped_records'],1)
+
+class MigrationAndConfigTests(unittest.TestCase):
+    def test_legacy_schema_migrates_without_losing_records(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=str(Path(folder)/'old.db');db=sqlite3.connect(path)
+            db.execute('CREATE TABLE flows (id INTEGER PRIMARY KEY,received REAL,bytes INTEGER,packets INTEGER,protocol TEXT,src TEXT,dst TEXT,data TEXT)')
+            r=Decoder().decode(v5(),PEER)[0];r['direction']='Egress'
+            db.execute('INSERT INTO flows VALUES (?,?,?,?,?,?,?,?)',(42,r['received'],r['bytes'],r['packets'],r['protocol'],r['src'],r['dst'],json.dumps(r)));db.commit();db.close()
+            c=Collector('127.0.0.1',path,'10.0.0.0/8')
+            self.assertEqual(c.store.query({'port':443})['flows'][0]['id'],42)
+            self.assertEqual(sum(r['flows'] for r in c.store.history()['buckets']),1);c.db.close()
+
+    def test_config_and_cli_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/'config.json';p.write_text(json.dumps(dict(udp_port=22055,sequence_mode='softflowd',no_asn=True)))
+            args=parse_args(Path(folder),['--config',str(p),'--udp-port','22056'])
+            self.assertEqual((args.udp_port,args.sequence_mode,args.no_asn),(22056,'softflowd',True))
+            p.write_text('{"no_asn":"false"}')
+            with self.assertRaises(ValueError):parse_args(Path(folder),['--config',str(p)])

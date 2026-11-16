@@ -15,7 +15,8 @@ import struct
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
+from storage import FlowStore, initialize, metadata
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -39,7 +40,11 @@ def number(raw: bytes) -> int:
 
 class Decoder:
     """Template/session state is scoped by exporter transport port and domain."""
-    def __init__(self):
+    def __init__(self, sequence_mode="standard"):
+        if sequence_mode not in ("standard", "softflowd"):
+            raise ValueError("Unknown sequence mode")
+        self.sequence_mode = sequence_mode
+        self.sequence_backtracks = Counter()
         self.templates = {}
         self.sequences = {}
         self.uptimes = {}
@@ -86,7 +91,7 @@ class Decoder:
         self.templates = {k: v for k, v in self.templates.items() if now - v[2] < 1800}
         template_set = 0 if version == 9 else 2
         options_set = 1 if version == 9 else 3
-        records, total_records, uncertain = [], 0, False
+        records, total_records, flow_records, uncertain = [], 0, 0, False
         offset = header
         while offset < len(data):
             if len(data) - offset < 4:
@@ -102,6 +107,7 @@ class Decoder:
                 template = self.templates.get((key, set_id))
                 if not template:
                     self.stats["unknown_template_sets"] += 1
+                    self.stats["unknown_template_startup" if not any(k[0] == key for k in self.templates) else "unknown_template_active"] += 1
                     uncertain = True
                     continue
                 fields, options, _ = template
@@ -129,6 +135,7 @@ class Decoder:
                             target[field] = value if field in ADDRESS_FIELDS else number(value)
                     total_records += 1
                     if not options:
+                        flow_records += 1
                         record = self._record(values, version, domain, now, export_time=seconds)
                         if record["src"] != "—" and record["dst"] != "—":
                             record["templateId"] = set_id
@@ -142,7 +149,8 @@ class Decoder:
                         self.stats["options_records"] += 1
                 if len(payload) - cursor > 3 or any(payload[cursor:]):
                     raise DecodeError("Invalid data set padding")
-        self._sequence(key, seq, 1 if version == 9 else total_records, uncertain and version == 10)
+        increment = 1 if version == 9 else flow_records if self.sequence_mode == "softflowd" else total_records
+        self._sequence(key, seq, increment, uncertain and version == 10)
         return records
 
     def _biflow(self, values, reverse, forward, version, domain, now, export_time):
@@ -229,16 +237,31 @@ class Decoder:
     def _sequence(self, key, seq, increment, uncertain=False):
         previous = self.sequences.get(key)
         label = "sequence_missing_packets" if key[1] == 9 else "sequence_missing_records"
+        # Legacy softflowd IPFIX reports the counter AFTER the current data
+        # records and excludes options data. Standards mode counts prior records.
+        end_counter = key[1] == 10 and self.sequence_mode == "softflowd"
+        observed = (seq - increment) & 0xFFFFFFFF if end_counter else seq
+        if uncertain:
+            self.sequences.pop(key, None)
+            self.stats["sequence_uncertain_messages"] += 1
+            return
         if previous is not None:
-            delta = (seq - previous) & 0xFFFFFFFF
-            if 0 < delta < 0x80000000:
-                self.stats[label] += delta
-            elif delta >= 0x80000000:
+            delta = (observed - previous) & 0xFFFFFFFF
+            if delta >= 0x80000000:
                 self.stats["sequence_resets_or_reordering"] += 1
-                return
-        self.sequences[key] = None if uncertain else (seq + increment) & 0xFFFFFFFF
+                self.sequence_backtracks[key] += 1
+                # Rebase after three backwards messages; never turn a restart
+                # into billions of lost records. One reordered packet is ignored.
+                if self.sequence_backtracks[key] < 3:
+                    return
+                self.stats["sequence_resynchronizations"] += 1
+            elif delta:
+                self.stats[label] += delta
+        self.sequence_backtracks[key] = 0
+        self.sequences[key] = seq if end_counter else (seq + increment) & 0xFFFFFFFF
         if len(self.sequences) > 2048:
             self.sequences = {key: self.sequences[key]}
+            self.sequence_backtracks.clear()
             self.uptimes = {key: self.uptimes[key]} if key in self.uptimes else {}
 
     @staticmethod
@@ -273,76 +296,136 @@ class Decoder:
 
 
 class Collector:
-    def __init__(self, exporter, db_path, internal_networks, name="edge-router-01", port=2055, retention=24, enricher=None):
+    def __init__(self, exporter, db_path, internal_networks, name="edge-router-01", port=2055,
+                 retention=24, enricher=None, sequence_mode="standard", max_records=250000, silence_seconds=120):
         self.exporter, self.name, self.port = exporter, name, port
+        self.retention, self.max_records, self.silence_seconds = retention, max_records, silence_seconds
         self.networks = [ipaddress.ip_network(n.strip()) for n in internal_networks.split(",")]
-        self.retention = retention
         self.enricher = enricher
-        self.decoder, self.lock = Decoder(), threading.RLock()
-        self.stats = Counter()
-        self.last_seen = None
-        self.last_error = None
-        self.started = time.time()
+        self.decoder, self.lock = Decoder(sequence_mode), threading.RLock()
+        self.write_lock = threading.Lock()
+        self.stats, self.events = Counter(), deque(maxlen=400)
+        self.last_seen = self.last_error = self.storage_error = None
+        self.started, self.last_cleanup = time.time(), 0
         self.versions = set()
-        self.last_cleanup = 0
         self.db = sqlite3.connect(db_path, check_same_thread=False)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("CREATE TABLE IF NOT EXISTS flows (id INTEGER PRIMARY KEY, received REAL, bytes INTEGER, packets INTEGER, protocol TEXT, src TEXT, dst TEXT, data TEXT)")
-        self.db.execute("CREATE INDEX IF NOT EXISTS flows_received ON flows(received)")
-        self.db.commit()
+        initialize(self.db)
+        self.store = FlowStore(db_path)
+        self.snapshot_cache = {}
+        self.cache_lock = threading.Lock()
 
     def ingest(self, data, peer):
-        with self.lock:
-            if peer[0] != self.exporter:
-                self.stats["rejected_exporter_datagrams"] += 1
-                return
-            self.stats["datagrams"] += 1
-            self.stats["datagram_bytes"] += len(data)
-            try:
-                records = self.decoder.decode(data, peer)
-                for r in records:
-                    src = any(ipaddress.ip_address(r["src"]) in n for n in self.networks)
-                    dst = any(ipaddress.ip_address(r["dst"]) in n for n in self.networks)
-                    r["direction"] = "Internal" if src and dst else "Egress" if src else "Ingress" if dst else "Transit"
-                    # SQLite uses signed 64-bit integers; reject unrepresentable counters.
-                    if r["bytes"] > 0x7FFFFFFFFFFFFFFF or r["packets"] > 0x7FFFFFFFFFFFFFFF:
-                        raise DecodeError("Counter exceeds storage range")
-                self.db.executemany("INSERT INTO flows (received,bytes,packets,protocol,src,dst,data) VALUES (?,?,?,?,?,?,?)",
-                    [(r["received"], r["bytes"], r["packets"], r["protocol"], r["src"], r["dst"], json.dumps(r)) for r in records])
-                now = time.time()
-                if now - self.last_cleanup > 60:
-                    self.db.execute("DELETE FROM flows WHERE received < ?", (now - self.retention * 3600,))
-                    self.db.execute("DELETE FROM flows WHERE id <= (SELECT id FROM flows ORDER BY id DESC LIMIT 1 OFFSET 249999)")
-                    self.last_cleanup = now
-                self.db.commit()
-                self.stats["records"] += len(records)
-                biflows = {r["flowRecordId"] for r in records if r.get("biflowLeg")}
-                self.stats["biflow_records"] += len(biflows)
-                self.stats["wire_flow_records"] += len(records) - len(biflows)
-                self.stats["reverse_directions"] += sum(r.get("biflowLeg") == "reverse" for r in records)
-                self.versions.add(number(data[:2]))
-                self.last_seen = now
-            except (ValueError, struct.error, sqlite3.Error) as exc:
-                self.db.rollback()
-                self.stats["malformed_datagrams"] += 1
-                self.last_error = str(exc)
+        self.ingest_batch([(data, peer)])
 
-    def snapshot(self, minutes=60):
-        now = time.time()
+    def ingest_batch(self, datagrams):
+        records, now = [], time.time()
         with self.lock:
-            rows = self.db.execute("SELECT id,data FROM flows WHERE received>=? ORDER BY received DESC LIMIT 250000", (now-minutes*60,)).fetchall()
-            records = [dict(json.loads(data), id=ident) for ident, data in rows]
-            stats = dict(self.stats + self.decoder.stats)
-            templates = [dict(id=k[1], version=k[0][1], domain=k[0][2], fields=len(v[0]), reverseFields=sum(f[2] == REVERSE_PEN for f in v[0]), options=v[1], age=round(now-v[2])) for k,v in self.decoder.templates.items() if now-v[2]<1800]
-            exporter = dict(name=self.name, ip=self.exporter, port=self.port, lastSeen=self.last_seen, versions=sorted(self.versions),
-                status="healthy" if self.last_seen and now-self.last_seen<60 else "idle", uptime=now-self.started, stats=stats, templates=templates, lastError=self.last_error,
-                retentionHours=self.retention, networks=[str(n) for n in self.networks])
-        result = summarize(records, minutes, now, exporter)
+            before = self.stats + self.decoder.stats
+            for datagram in datagrams:
+                data,peer=datagram[:2]
+                received=datagram[2] if len(datagram)>2 else now
+                if peer[0] != self.exporter:
+                    self.stats["rejected_exporter_datagrams"] += 1
+                    continue
+                self.stats["datagrams"] += 1
+                self.stats["datagram_bytes"] += len(data)
+                try:
+                    decoded = self.decoder.decode(data, peer, now=received)
+                    for r in decoded:
+                        src = any(ipaddress.ip_address(r["src"]) in n for n in self.networks)
+                        dst = any(ipaddress.ip_address(r["dst"]) in n for n in self.networks)
+                        r["direction"] = "Internal" if src and dst else "Egress" if src else "Ingress" if dst else "Transit"
+                        if r["bytes"] > 0x7FFFFFFFFFFFFFFF or r["packets"] > 0x7FFFFFFFFFFFFFFF:
+                            raise DecodeError("Counter exceeds storage range")
+                    records.extend(decoded)
+                    self.versions.add(number(data[:2]))
+                    self.last_seen = received
+                    self.stats["queue_latency_ms"]=max(0,round((now-received)*1000))
+                except (ValueError, struct.error) as exc:
+                    self.stats["malformed_datagrams"] += 1
+                    self.last_error = str(exc)
+            self.record_event(now, (self.stats + self.decoder.stats) - before)
+        try:
+            with self.write_lock:
+                self.db.executemany("INSERT INTO flows (received,bytes,packets,protocol,src,dst,data,src_port,dst_port,flags,direction,application,flow_key,src_as,dst_as) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(r["received"],r["bytes"],r["packets"],r["protocol"],r["src"],r["dst"],json.dumps(r),*metadata(r)) for r in records])
+                buckets = {}
+                for r in records:
+                    key=(int(r['received']//300)*300,r['direction'],r['protocol'])
+                    b=buckets.setdefault(key,[0,0,0]);b[0]+=r['bytes'];b[1]+=r['packets'];b[2]+=1
+                self.db.executemany("INSERT INTO rollups VALUES (?,?,?,?,?,?) ON CONFLICT(bucket,direction,protocol) DO UPDATE SET bytes=bytes+excluded.bytes,packets=packets+excluded.packets,flows=flows+excluded.flows",
+                    [(*key,*value) for key,value in buckets.items()])
+                if now-self.last_cleanup>60:
+                    self.db.execute("DELETE FROM flows WHERE received < ?",(now-self.retention*3600,))
+                    self.db.execute("DELETE FROM flows WHERE id < (SELECT id FROM flows ORDER BY id DESC LIMIT 1 OFFSET ?)",(self.max_records-1,))
+                    self.db.execute("DELETE FROM rollups WHERE bucket < ?",(now-30*86400,))
+                    self.last_cleanup=now
+                self.db.commit()
+            with self.lock:
+                self.stats['records']+=len(records)
+                biflows={r['flowRecordId'] for r in records if r.get('biflowLeg')}
+                self.stats['biflow_records']+=len(biflows)
+                self.stats['wire_flow_records']+=len(records)-len(biflows)
+                self.stats['reverse_directions']+=sum(r.get('biflowLeg')=='reverse' for r in records)
+                self.storage_error=None
+        except sqlite3.Error as exc:
+            with self.write_lock: self.db.rollback()
+            with self.lock:
+                self.stats['storage_errors']+=1
+                self.stats['storage_dropped_records']+=len(records)
+                self.storage_error=str(exc)
+                self.record_event(now,Counter(storage_errors=1,storage_dropped_records=len(records)))
+        with self.cache_lock: self.snapshot_cache.clear()
+
+    def record_event(self, now, counts):
+        second=int(now)
+        if self.events and self.events[-1][0]==second:
+            self.events[-1][1].update(counts)
+        else:
+            self.events.append((second,Counter(counts)))
+
+    def intelligence(self):
+        return self.enricher.cached_entries() if self.enricher else {}
+
+    def health(self):
+        now=time.time()
+        with self.lock:
+            stats=dict(self.stats+self.decoder.stats)
+            recent=Counter()
+            for when,counts in self.events:
+                if when>=now-300: recent.update(counts)
+            templates=[dict(id=k[1],version=k[0][1],domain=k[0][2],fields=len(v[0]),reverseFields=sum(f[2]==REVERSE_PEN for f in v[0]),options=v[1],age=round(now-v[2])) for k,v in self.decoder.templates.items() if now-v[2]<1800]
+            alerts=[]
+            if now-(self.last_seen or self.started)>self.silence_seconds:
+                alerts.append(dict(id='exporter-silent',severity='warning',message=f'No valid exporter packets for {int(now-(self.last_seen or self.started))} seconds.'))
+            if recent['unknown_template_active']>=3 or (recent['unknown_template_startup']>=3 and not templates and now-self.started>60):
+                alerts.append(dict(id='missing-templates',severity='warning',message='Repeated data sets without templates in the last five minutes. Check periodic template refresh.'))
+            if self.storage_error or recent['storage_errors']:
+                alerts.append(dict(id='storage',severity='error',message='Storage writes have failed. Check disk space and collector logs.'))
+            if recent['queue_dropped_datagrams']:
+                alerts.append(dict(id='queue-overflow',severity='error',message='The ingestion queue overflowed; exports were dropped.'))
+            if recent['malformed_datagrams']:
+                alerts.append(dict(id='decode',severity='warning',message='Malformed exporter datagrams received in the last five minutes.'))
+            return dict(name=self.name,ip=self.exporter,port=self.port,lastSeen=self.last_seen,versions=sorted(self.versions),
+                status='degraded' if alerts else 'healthy' if self.last_seen else 'idle',uptime=now-self.started,stats=stats,recent=dict(recent),recentSeconds=300,
+                templates=templates,lastError=self.last_error,storageError=self.storage_error,retentionHours=self.retention,maxRecords=self.max_records,
+                networks=[str(n) for n in self.networks],sequenceMode=self.decoder.sequence_mode,alerts=alerts,summaryRetentionDays=30)
+
+    def snapshot(self, minutes=60, params=None):
+        params=dict(params or {},minutes=minutes)
+        result=self.store.summary(params)
+        result['exporter']=self.health()
         if self.enricher:
-            addresses = list(dict.fromkeys(ip for r in result["flows"] for ip in (r["src"], r["dst"])))
-            addresses.extend(t["name"] for t in result["talkers"])
-            result["enrichment"] = self.enricher.snapshot(addresses)
-            result["enrichmentStatus"] = self.enricher.status()
+            addresses=[ip for r in result['flows'] for ip in (r['src'],r['dst'])]
+            addresses.extend(t['name'] for t in result['talkers']+result['destinations'])
+            result['enrichment']=self.enricher.snapshot(addresses)
+            result['enrichmentStatus']=self.enricher.status()
+        else: result['enrichment']={}
+        result['destinationAsns']=self.store.asn_ranking(params,self.intelligence())
+        if str(params.get('compare','0'))=='1':
+            start,end=self.store.window(params)
+            previous=self.store.summary({'start':start-(end-start),'end':start})
+            result['previous']=dict(totals=previous['totals'],series=previous['series'],start=previous['start'],end=previous['end'])
         return result
 
 
@@ -379,81 +462,8 @@ def summarize(records, minutes, now, exporter):
 
 
 def run():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--exporter", default="127.0.0.1", help="Only accept this exporter IPv4 address")
-    p.add_argument("--name", default="edge-router-01")
-    p.add_argument("--udp-host", default="0.0.0.0")
-    p.add_argument("--udp-port", type=int, default=2055)
-    p.add_argument("--http-host", default="127.0.0.1")
-    p.add_argument("--http-port", type=int, default=8080)
-    p.add_argument("--networks", default="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", help="Comma-separated internal CIDRs for traffic direction")
-    p.add_argument("--db", default=str(ROOT / ".data" / "flows.sqlite3"))
-    p.add_argument("--retention-hours", type=int, default=24)
-    p.add_argument("--demo", action="store_true", help="Serve the demonstration dashboard")
-    p.add_argument("--no-rdns", action="store_true", help="Disable background reverse DNS lookups")
-    p.add_argument("--no-asn", action="store_true", help="Disable public-IP origin ASN lookups via RIPEstat")
-    args = p.parse_args()
-    ipaddress.IPv4Address(args.exporter)
-    if not 1 <= args.retention_hours <= 720:
-        p.error("retention-hours must be 1–720")
-    Path(args.db).parent.mkdir(parents=True, exist_ok=True)
-    enrichment = Enricher(str(Path(args.db).with_name("enrichment.sqlite3")), rdns=not args.no_rdns, asn=not args.no_asn)
-    collector = Collector(args.exporter, args.db, args.networks, args.name, args.udp_port, args.retention_hours, enrichment)
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4*1024*1024)
-    udp.bind((args.udp_host, args.udp_port))
-
-    def receive():
-        while True:
-            try:
-                data, peer = udp.recvfrom(65535)
-                collector.ingest(data, peer)
-            except OSError:
-                break
-
-    class Handler(SimpleHTTPRequestHandler):
-        def __init__(self, *a, **kw):
-            super().__init__(*a, directory=str(ROOT / "dist"), **kw)
-
-        def do_GET(self):
-            parsed = urlparse(self.path)
-            if parsed.path == "/api/snapshot":
-                try:
-                    minutes = int(parse_qs(parsed.query).get("minutes", ["60"])[0])
-                    if minutes not in (15, 60, 360, 1440):
-                        raise ValueError()
-                except ValueError:
-                    self.send_error(400, "Invalid time range")
-                    return
-                body = json.dumps({"mode": "demo"} if args.demo else collector.snapshot(minutes)).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            else:
-                if parsed.path in ("/", "/index.html"):
-                    self.path = "/index.html"
-                super().do_GET()
-
-        def list_directory(self, path):
-            self.send_error(404)
-
-    server = ThreadingHTTPServer((args.http_host, args.http_port), Handler)
-    threading.Thread(target=receive, daemon=True).start()
-    print(f"SimpleFlow → http://{args.http_host}:{args.http_port}", flush=True)
-    print(f"UDP {args.udp_host}:{args.udp_port} · allowed exporter {args.exporter} · {'demo' if args.demo else 'live'} mode", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        udp.close()
-        server.server_close()
-        collector.db.close()
-        enrichment.close()
+    from operations import run_collector
+    run_collector(Collector, ROOT)
 
 
 if __name__ == "__main__":
