@@ -67,6 +67,8 @@ Alternatively add `?demo=1` to a local dashboard URL. Demo mode is visibly label
 
 ## Views
 
+Use **Text size** in the top bar to choose 100%, 125%, 150%, 175%, or 200%. It enlarges text throughout the dashboard, including tables, charts, filters, and details. The setting is saved per browser and site, survives reloads, and is independent of the color theme. Choose 100% to restore the original size.
+
 Use the **Theme** selector in the top bar to choose Light, Dark, or System. Your choice is saved in this browser and applies across all views. System follows your operating system’s appearance.
 
 - **Overview:** average throughput, peak receipt-bucket bandwidth, flow-direction and exported-record counts, bytes, packets, source counts, interactive traffic charts, protocol mix, top source addresses, and inferred services. Click protocols, services, or talkers to filter the explorer.
