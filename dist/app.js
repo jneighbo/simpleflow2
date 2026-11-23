@@ -17,6 +17,10 @@ const fmt = n => new Intl.NumberFormat('en-US',{maximumFractionDigits:n>0&&n<1?3
 function unit(n,base,units){let i=0;while(n>=base&&i<units.length-1){n/=base;i++;}return {value:n===0?'0':n.toFixed(n>=100?0:n>=10?1:2),unit:units[i]};}
 const bytes = n => {const v=unit(n||0,1000,['B','KB','MB','GB','TB']);return `${v.value} ${v.unit}`;};
 const rate = n => {const v=unit(n||0,1000,['bps','Kbps','Mbps','Gbps']);return `${v.value} ${v.unit}`;};
+const decimalUnit = (n,label) => `${new Intl.NumberFormat('en-US',{maximumSignificantDigits:4}).format(n||0)} ${label}`;
+const megabits = n => decimalUnit(n/1e6,'Mbps');
+const megabytes = n => decimalUnit(n/1e6,'MB');
+const chartBinSeconds = d => d.minutes*60/Math.max(1,d.series.length);
 const timeLabel = t => new Date(t).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
 const pct = (n,total) => total ? (n/total*100).toFixed(1) : '0.0';
 const palette=['#3e815c','#91b49a','#c7d6a6','#a4b7cf','#b7a8cb','#d7c69d'];
@@ -87,7 +91,7 @@ async function loadData(initial=false){
 }
 function themeSelector(){const preference=document.documentElement.dataset.themePreference||'light';return `<label class="theme-control"><span>Theme</span><select id="theme-select" aria-label="Theme">${[['light','Light'],['dark','Dark'],['system','System']].map(([value,label])=>`<option value="${value}" ${value===preference?'selected':''}>${label}</option>`).join('')}</select></label>`;}
 function textSizeSelector(){const size=document.documentElement.dataset.textSize||'100';return `<label class="text-size-control"><span>Text size</span><select id="text-size-select" aria-label="Text size">${[100,125,150,175,200].map(value=>`<option value="${value}" ${String(value)===size?'selected':''}>${value}%</option>`).join('')}</select></label>`;}
-function chartGeometry(){const scale=Number(document.documentElement.dataset.textSize||100)/100;return {width:720,height:207+60*(scale-1),left:49*scale,right:11*scale,top:14,bottom:29*scale,scale};}
+function chartGeometry(){const scale=Number(document.documentElement.dataset.textSize||100)/100;return {width:720,height:207+60*(scale-1),left:(state.chart==='flows'?49:95)*scale,right:11*scale,top:14,bottom:29*scale,scale};}
 function navItem(id,label,ico,count=''){return `<button class="nav-item ${state.view===id?'active':''}" data-nav="${id}" ${state.view===id?'aria-current="page"':''}>${icon(ico)}${label}${count?`<span class="count">${count}</span>`:''}</button>`;}
 function render(){
  const sidebarScroll=document.querySelector('.sidebar')?.scrollTop||0;
@@ -120,22 +124,31 @@ function metric(label,value,u,ico,foot,idx){
 function overview(){
  const d=state.data,t=d.totals,b=unit(t.bps,1000,['bps','Kbps','Mbps','Gbps']),volume=unit(t.bytes,1000,['B','KB','MB','GB','TB']);
  return `${statusStrip()}<section class="metrics" aria-label="Traffic metrics">${metric('Average throughput',b.value,b.unit,'activity',`<span class="change">${icon('arrowUp')}${rate(Math.max(0,...d.series.map(p=>p.ingress+p.egress+p.internal)))}</span> peak`,0)}${metric('Flow directions',fmt(t.flows),'flows','flows',`${fmt(t.exportRecords??t.flows)} exported records`,1)}${metric('Data transferred',volume.value,volume.unit,'folder',`${fmt(t.packets)} packets observed`,2)}${metric('Unique sources',fmt(t.sources),'hosts','globe','Distinct source addresses',3)}</section>
- <div class="grid-primary"><section class="panel"><div class="panel-head"><div><h2>Traffic over time</h2><p>The rhythm of your network, at a glance.</p></div><div class="segmented" aria-label="Chart metric"><button data-chart="bandwidth" class="${state.chart==='bandwidth'?'active':''}">Bandwidth</button><button data-chart="flows" class="${state.chart==='flows'?'active':''}">Flow rate</button></div></div>${trafficChart()}<div class="chart-bottom"><span>AVERAGE <strong>${rate(t.bps)}</strong></span><span>VOLUME <strong>${bytes(t.bytes)}</strong></span><span class="right">${icon('clock')}By receipt time</span></div></section>${protocolPanel()}</div>
+ <div class="grid-primary"><section class="panel"><div class="panel-head"><div><h2>Traffic over time</h2><p>Bandwidth in Mbps · hover for MB transferred per interval.</p></div><div class="segmented" aria-label="Chart metric"><button data-chart="bandwidth" class="${state.chart==='bandwidth'?'active':''}">Bandwidth</button><button data-chart="flows" class="${state.chart==='flows'?'active':''}">Flow rate</button></div></div>${trafficChart()}<div class="chart-bottom"><span>AVERAGE <strong>${megabits(t.bps)}</strong></span><span>VOLUME <strong>${megabytes(t.bytes)}</strong></span><span class="right">${icon('clock')}By receipt time</span></div></section>${protocolPanel()}</div>
  <div class="grid-secondary"><section class="panel"><div class="panel-head"><div><h2>Top talkers</h2><p>Source addresses moving the most data.</p></div><button class="panel-link" data-nav="flows">Explore flows ${icon('arrow')}</button></div>${talkersTable()}<div class="table-foot"><span>Ranked by bytes · selected time range</span><span class="mono">${t.sources} sources</span></div></section>${applicationsPanel()}</div>
  <section class="panel flow-panel"><div class="panel-head"><div><h2>Recent flows <span class="flow-count">/ ${fmt(t.flows)}</span></h2><p>A closer look at the conversations behind the charts.</p></div><button class="panel-link" data-nav="flows">View all flows ${icon('arrow')}</button></div>${flowTable(d.flows.slice(0,5),false)}<div class="table-foot"><span>Click any flow to inspect its full record</span><span>Raw export counters ${icon('info')}</span></div></section>`;
 }
 function smoothPath(points){if(!points.length)return '';let p=`M${points[0][0]},${points[0][1]}`;for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];p+=` C${(a[0]+b[0])/2},${a[1]} ${(a[0]+b[0])/2},${b[1]} ${b[0]},${b[1]}`;}return p;}
 function trafficChart(){
  const d=state.data,{width,height,left,right,top,bottom,scale}=chartGeometry(),base=height-bottom;
- const flowMode=state.chart==='flows',binSeconds=d.minutes*60/48;
+ const flowMode=state.chart==='flows',binSeconds=chartBinSeconds(d);
  const keys=flowMode?['flows']:['ingress','egress','internal'];
  const get=(p,k)=>flowMode?p.flows/binSeconds:p[k];
  const max=Math.max(1,...[...d.series,...(d.previous?.series||[])].flatMap(p=>keys.map(k=>get(p,k))))*1.22;
- const axis=Array.from({length:5},(_,i)=>{const value=max*i/4,y=base-(base-top)*i/4;return `<line class="chart-grid" x1="${left}" y1="${y}" x2="${width-right}" y2="${y}"/><text class="chart-axis" x="${left-10}" y="${y+3}" text-anchor="end">${flowMode?fmt(value):rate(value).replace('bps','b')}</text>`;}).join('');
+ const axis=Array.from({length:5},(_,i)=>{const value=max*i/4,y=base-(base-top)*i/4;return `<line class="chart-grid" x1="${left}" y1="${y}" x2="${width-right}" y2="${y}"/><text class="chart-axis" x="${left-10}" y="${y+3}" text-anchor="end">${flowMode?fmt(value):megabits(value)}</text>`;}).join('');
  const timeAxis=d.series.filter((p,i)=>i%(scale>1.25?16:8)===0||i===47).map(p=>{const i=d.series.indexOf(p);return `<text class="chart-axis" x="${left+(width-left-right)*i/47}" y="${height-8}" text-anchor="${i===47?'end':i===0?'start':'middle'}">${timeLabel(p.time)}</text>`;}).join('');
  const colors=flowMode?['#4b916b']:['#68a381','#c7b87d','#9cadc8'];
  const graph=keys.map((k,idx)=>{const pts=d.series.map((p,i)=>[left+(width-left-right)*i/Math.max(1,d.series.length-1),base-(base-top)*get(p,k)/max]);const path=smoothPath(pts);return path?`<path d="${path} L${width-right},${base} L${left},${base} Z" fill="url(#area${idx})"/><path d="${path}" stroke="${colors[idx]}" stroke-width="2" fill="none"/>`:'';}).join('');
- return `<div class="legend">${keys.map((k,i)=>`<span><i style="--c:${colors[i]}"></i>${k==='flows'?'Flow directions':k==='internal'?'Internal / transit':k[0].toUpperCase()+k.slice(1)} <strong>${flowMode?fmt(d.totals.flows/(state.minutes*60))+' /s':rate(d.series.reduce((sum,p)=>sum+p[k],0)/Math.max(1,d.series.length))}</strong></span>`).join('')}</div><div class="traffic-chart" id="traffic-chart"><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${flowMode?'Flow directions per second':'Ingress, egress, and internal/transit traffic bandwidth'} over the selected time range"><defs>${colors.map((c,i)=>`<linearGradient id="area${i}" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="${c}" stop-opacity=".23"/><stop offset="100%" stop-color="${c}" stop-opacity=".015"/></linearGradient>`).join('')}</defs>${axis}${graph}${d.previous?keys.map((k,idx)=>`<path d="${smoothPath(d.previous.series.map((p,i)=>[left+(width-left-right)*i/47,base-(base-top)*get(p,k)/max]))}" stroke="${colors[idx]}" stroke-width="1.5" stroke-dasharray="5 5" opacity=".65" fill="none"/>`).join(''):''}${timeAxis}<line id="chart-crosshair" x1="0" x2="0" y1="${top}" y2="${base}" stroke="#729779" stroke-dasharray="3 4" visibility="hidden"/></svg><div class="chart-tip" id="chart-tip" hidden></div></div>`;
+ return `<div class="legend">${keys.map((k,i)=>`<span><i style="--c:${colors[i]}"></i>${k==='flows'?'Flow directions':k==='internal'?'Internal / transit':k[0].toUpperCase()+k.slice(1)} <strong>${flowMode?fmt(d.totals.flows/(d.minutes*60))+' /s':megabits(d.series.reduce((sum,p)=>sum+p[k],0)/Math.max(1,d.series.length))}</strong></span>`).join('')}</div><div class="traffic-chart" id="traffic-chart"><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${flowMode?'Flow directions per second':'Ingress, egress, and internal/transit traffic bandwidth in Mbps'} over the selected time range"><defs>${colors.map((c,i)=>`<linearGradient id="area${i}" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="${c}" stop-opacity=".23"/><stop offset="100%" stop-color="${c}" stop-opacity=".015"/></linearGradient>`).join('')}</defs>${axis}${graph}${d.previous?keys.map((k,idx)=>`<path d="${smoothPath(d.previous.series.map((p,i)=>[left+(width-left-right)*i/47,base-(base-top)*get(p,k)/max]))}" stroke="${colors[idx]}" stroke-width="1.5" stroke-dasharray="5 5" opacity=".65" fill="none"/>`).join(''):''}${timeAxis}<line id="chart-crosshair" x1="0" x2="0" y1="${top}" y2="${base}" stroke="#729779" stroke-dasharray="3 4" visibility="hidden"/></svg><div class="chart-tip" id="chart-tip" hidden></div></div>`;
+}
+function chartTooltip(row){
+ const seconds=chartBinSeconds(state.data);
+ const header=`<small>${timeLabel(row.time)} · ${state.demo?'Simulated':'Collected'}</small>`;
+ if(state.chart==='flows')return `${header}${fmt(row.flows/seconds)} records/s`;
+ // Series values are bits per second averaged over this receipt-time bucket.
+ const volume=key=>(row[key]||0)*seconds/8;
+ const rows=[['Ingress',volume('ingress')],['Egress',volume('egress')],['Internal / transit',volume('internal')]];
+ return `${header}<div class="chart-tip-caption">Transferred in this ${decimalUnit(seconds,'s')} interval</div><div class="chart-tip-values">${rows.map(([label,value])=>`<span>${label}</span><strong>${megabytes(value)}</strong>`).join('')}<span class="chart-tip-total">Total</span><strong class="chart-tip-total">${megabytes(rows.reduce((sum,[,value])=>sum+value,0))}</strong></div>`;
 }
 function protocolPanel(){
  const d=state.data,total=d.totals.bytes;let offset=0;
@@ -202,7 +215,16 @@ document.addEventListener('keydown',event=>{
  if((event.key==='Enter'||event.key===' ')&&event.target.matches('tr[data-flow],tr[data-source],tr[data-endpoint]')){event.preventDefault();event.target.click();}
  if(event.key==='Tab'&&document.querySelector('.drawer,.modal')){const nodes=[...document.querySelectorAll('#overlay button,#overlay a,[role="dialog"] input')];const first=nodes[0],last=nodes.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}
 });
-document.addEventListener('pointermove',event=>{const chart=event.target.closest('#traffic-chart');if(!chart||!state.data.series.length)return;const box=chart.getBoundingClientRect(),x=(event.clientX-box.left)/box.width;const {width,left,right}=chartGeometry();const i=Math.max(0,Math.min(state.data.series.length-1,Math.round((x*width-left)/(width-left-right)*47))),r=state.data.series[i];const tip=document.getElementById('chart-tip');tip.hidden=false;tip.style.left=`${Math.max(90,Math.min(box.width-90,event.clientX-box.left))}px`;tip.style.top=`${Math.max(65,event.clientY-box.top-12)}px`;tip.innerHTML=`<small>${timeLabel(r.time)} · ${state.demo?'Simulated':'Collected'}</small>${state.chart==='flows'?`${fmt(r.flows/(state.minutes*60/48))} records/s`:`↓ ${rate(r.ingress)} &nbsp; ↑ ${rate(r.egress)}<br>Internal / transit: ${rate(r.internal)}`}`;const cross=document.getElementById('chart-crosshair');cross.setAttribute('x1',left+i/47*(width-left-right));cross.setAttribute('x2',left+i/47*(width-left-right));cross.setAttribute('visibility','visible');});
+document.addEventListener('pointermove',event=>{
+ const chart=event.target.closest('#traffic-chart');if(!chart||!state.data.series.length)return;
+ const box=chart.getBoundingClientRect(),x=(event.clientX-box.left)/box.width,{width,left,right}=chartGeometry();
+ const last=state.data.series.length-1,i=Math.max(0,Math.min(last,Math.round((x*width-left)/(width-left-right)*last))),r=state.data.series[i];
+ const tip=document.getElementById('chart-tip');tip.hidden=false;tip.innerHTML=chartTooltip(r);
+ const half=tip.offsetWidth/2;
+ tip.style.left=`${Math.max(half+4,Math.min(box.width-half-4,event.clientX-box.left))}px`;
+ tip.style.top=`${Math.max(tip.offsetHeight+4,Math.min(box.height-4,event.clientY-box.top-12))}px`;
+ const cross=document.getElementById('chart-crosshair');cross.setAttribute('x1',left+i/Math.max(1,last)*(width-left-right));cross.setAttribute('x2',left+i/Math.max(1,last)*(width-left-right));cross.setAttribute('visibility','visible');
+});
 document.addEventListener('pointerout',event=>{if(event.target.closest('#traffic-chart')&&!event.relatedTarget?.closest('#traffic-chart')){const tip=document.getElementById('chart-tip');if(tip)tip.hidden=true;document.getElementById('chart-crosshair')?.setAttribute('visibility','hidden');}});
 window.addEventListener('hashchange',()=>{readRoute();resetInvestigation();loadData();});
 (async()=>{readRoute();state.demo=new URLSearchParams(location.search).get('demo')==='1';attachInvestigationEvents();await loadData(true);timer=setInterval(()=>{if(!state.paused&&!document.hidden&&!document.querySelector('.drawer,.modal')&&!['INPUT','SELECT'].includes(document.activeElement?.tagName)&&state.page===0){if(state.view==='flows')state.anchor=null;loadData();}},5000);})();

@@ -15,6 +15,12 @@
 .donut-wrap{height:max(172px,10.75rem)}
 .donut-wrap svg{width:10.25rem;height:10.25rem}
 .traffic-chart{height:max(219px,13.6875rem)}
+.chart-tip{max-width:min(100%,calc(100vw - 48px));white-space:normal;font-size:.875rem}
+.chart-tip small,.chart-tip-caption{font-size:.75rem;line-height:1.5}
+.chart-tip-caption{margin-bottom:8px}
+.chart-tip-values{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px}
+.chart-tip-values strong{font-family:var(--mono);font-weight:500;text-align:right;white-space:nowrap}
+.chart-tip-total{border-top:1px solid currentColor;padding-top:7px;margin-top:3px}
 .endpoint-stack{min-width:9.0625rem;max-width:15.3125rem}
 .endpoint-name,.endpoint-as{max-width:15.3125rem}
 .page-controls button{width:max(25px,1.5625rem);height:max(25px,1.5625rem)}

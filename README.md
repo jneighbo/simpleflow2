@@ -71,7 +71,7 @@ Use **Text size** in the top bar to choose 100%, 125%, 150%, 175%, or 200%. It e
 
 Use the **Theme** selector in the top bar to choose Light, Dark, or System. Your choice is saved in this browser and applies across all views. System follows your operating system’s appearance.
 
-- **Overview:** average throughput, peak receipt-bucket bandwidth, flow-direction and exported-record counts, bytes, packets, source counts, interactive traffic charts, protocol mix, top source addresses, and inferred services. Click protocols, services, or talkers to filter the explorer.
+- **Overview:** average throughput, peak receipt-bucket bandwidth, flow-direction and exported-record counts, bytes, packets, source counts, interactive traffic charts, protocol mix, top source addresses, and inferred services. The bandwidth chart uses Mbps; hovering shows decimal MB transferred in that receipt-time interval. Click protocols, services, or talkers to filter the explorer.
 - **Flow explorer:** IP/hostname/port/protocol/origin-AS/organization search, protocol/direction/service filters, byte sorting, pagination, CSV export, CIDR/origin-AS/port/TCP-flag filters, saved views, and complete filtered CSV export.
 - **Endpoints and conversations:** per-endpoint traffic history, peers, services, observed times, and both directions of one bidirectional export.
 - **History:** 30-day summary counters, independent of raw-flow retention.
