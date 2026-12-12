@@ -417,6 +417,7 @@ class Collector:
         result['exporter']=self.health()
         if self.enricher:
             addresses=[ip for r in result['flows'] for ip in (r['src'],r['dst'])]
+            addresses.extend(device['ip'] for device in result['topDevices'])
             addresses.extend(t['name'] for t in result['talkers']+result['destinations'])
             result['enrichment']=self.enricher.snapshot(addresses)
             result['enrichmentStatus']=self.enricher.status()

@@ -64,7 +64,7 @@ Diagnostics separates lifetime counters from five-minute increases, storage fail
 
 ## Investigation API
 
-- `/api/snapshot?minutes=60&compare=1`: SQL aggregates, latest 50 preview records, current health, and optional previous-period comparison.
+- `/api/snapshot?minutes=60&compare=1` returns SQL aggregates, the latest 50 preview records, current health, and an optional previous-period comparison. The `topDevices` list ranks up to five local IPs by combined `bytes` across the selected retained window. Each entry includes `ip`, `downloadBytes` (ingress to the device), and `uploadBytes` (egress from the device).
 - `/api/flows?minutes=60&limit=50&offset=0`: all retained records, server-side pagination. Filters: `q`, `cidr`, `asn`, `port`, `flags` (comma-separated bits, all required), `protocol`, `direction`, `application`, `endpoint`. Sort: `sort=received|bytes|packets`, `order=asc|desc`.
 - `/api/flows.csv`: same filters; streams **all** matching retained records, not only the displayed page. Current cached enrichment is included and spreadsheet formula prefixes are escaped.
 - `/api/endpoints`, `/api/endpoint?ip=10.0.0.7`: sent/received totals, peers, services, and observed times within the selected raw window.

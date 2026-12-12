@@ -152,10 +152,10 @@ class FlowStore:
                 yield buffer.getvalue().encode();buffer.seek(0);buffer.truncate(0)
 
     def summary(self,params):
-        start,end=self.window(params); width=(end-start)/48
         with self.connect() as db:
             db.execute('BEGIN')
-            where,values,_,_=self.selection(db,params)
+            where,values,start,end=self.selection(db,params)
+            width=(end-start)/48
             t=db.execute(f'SELECT COUNT(*) flows,COALESCE(SUM(bytes),0) bytes,COALESCE(SUM(packets),0) packets,COUNT(DISTINCT src) sources,COUNT(DISTINCT COALESCE(flow_key,CAST(id AS TEXT))) exports,MIN(received) oldest FROM flows WHERE {where}',values).fetchone()
             series=[dict(time=(start+i*width)*1000,ingress=0,egress=0,internal=0,flows=0) for i in range(48)]
             for row in db.execute(f'SELECT MIN(47,CAST((received-?)/? AS INTEGER)) bucket,direction,SUM(bytes) bytes,COUNT(*) flows FROM flows WHERE {where} GROUP BY 1,2',[start,width,*values]):
@@ -170,9 +170,18 @@ class FlowStore:
                     entry[direction]+=r['bytes']*8/(end-start);entry['flows']+=r['flows']
             flows=[dict(json.loads(r['data']),id=r['id'],received=r['received']) for r in db.execute(f'SELECT id,data,received FROM flows WHERE {where} ORDER BY received DESC,id DESC LIMIT 50',values)]
             dest=groups('dst',100)
+            # Use the local side of each internet flow, including both legs of a biflow.
+            devices=[dict(r) for r in db.execute(f"""
+                SELECT CASE WHEN direction='Ingress' THEN dst ELSE src END AS ip,
+                       SUM(CASE WHEN direction='Ingress' THEN bytes ELSE 0 END) AS downloadBytes,
+                       SUM(CASE WHEN direction='Egress' THEN bytes ELSE 0 END) AS uploadBytes,
+                       SUM(bytes) AS bytes
+                FROM flows WHERE {where} AND direction IN ('Ingress','Egress')
+                GROUP BY ip HAVING SUM(bytes)>0 ORDER BY bytes DESC, ip LIMIT 5
+            """,values)]
             return dict(mode='live',now=end*1000,minutes=(end-start)/60,start=start,end=end,series=series,
                 totals=dict(bytes=t['bytes'],packets=t['packets'],flows=t['flows'],exportRecords=t['exports'],sources=t['sources'],bps=t['bytes']*8/(end-start),pps=t['packets']/(end-start)),
-                protocols=groups('protocol'),applications=groups('application'),talkers=groups('src'),destinations=dest,
+                protocols=groups('protocol'),applications=groups('application'),talkers=groups('src'),destinations=dest,topDevices=devices,
                 interfaces=list(interfaces.values()),flows=flows,flowLimit=50,flowTruncated=t['flows']>50,oldest=t['oldest'])
 
     def endpoints(self,params):

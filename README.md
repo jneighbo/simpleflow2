@@ -10,7 +10,7 @@ All screenshots use simulated traffic and illustrative endpoint names in the dar
 
 ### Overview
 
-Throughput, flow counts, traffic trends, and protocol distribution at a glance.
+Throughput, flow counts, and traffic trends at a glance. The screenshot shows the earlier Protocol mix panel. The current dashboard shows internet usage by device in that space.
 
 ![SimpleFlow overview with traffic metrics, a bandwidth chart, and protocol distribution](docs/screenshots/overview.jpg)
 
@@ -71,7 +71,10 @@ Use **Text size** in the top bar to choose 100%, 125%, 150%, 175%, or 200%. It e
 
 Use the **Theme** selector in the top bar to choose Light, Dark, or System. Your choice is saved in this browser and applies across all views. System follows your operating system’s appearance.
 
-- **Overview:** average throughput, peak receipt-bucket bandwidth, flow-direction and exported-record counts, bytes, packets, source counts, interactive traffic charts, protocol mix, top source addresses, and inferred services. The bandwidth chart uses Mbps; hovering shows decimal MB transferred in that receipt-time interval. Click protocols, services, or talkers to filter the explorer.
+On desktop, use the button beside **SimpleFlow** to collapse the sidebar to icons. Hover over an icon for its label. The button below the logo expands the sidebar again. Your browser remembers this setting. On narrow screens, the menu opens with full labels.
+
+- **Overview** shows throughput, flow counts, traffic trends, top talkers, destination networks, and inferred services. The bandwidth chart uses Mbps. Hover over an interval to see the decimal MB transferred.
+- **Who’s using the internet?** ranks up to five local IP addresses by total data transferred in the selected time range. Each bar shows that device’s download and upload shares. Transfers within the local network and transit traffic are excluded. Select a device to see its traffic history, peers, and services.
 - **Flow explorer:** IP/hostname/port/protocol/origin-AS/organization search, protocol/direction/service filters, byte sorting, pagination, CSV export, CIDR/origin-AS/port/TCP-flag filters, saved views, and complete filtered CSV export.
 - **Endpoints and conversations:** per-endpoint traffic history, peers, services, observed times, and both directions of one bidirectional export.
 - **History:** 30-day summary counters, independent of raw-flow retention.

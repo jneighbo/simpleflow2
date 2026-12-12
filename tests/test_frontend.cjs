@@ -28,9 +28,42 @@ vm.runInContext("state.search='';downloadDemoCSV()", context);
  assert.equal(demo.enrichment['198.51.100.42'].source,'Simulated data');
  assert.equal(demo.totals.exportRecords,1200);
  for(const row of demo.flows){assert(row.flowRecordId);if(row.protocol!=='TCP')assert.equal(row.flags,0);}
+ const usage=Object.keys(demo.enrichment).filter(ip=>ip.startsWith('10.10.')).map(ip=>{
+  const downloadBytes=demo.flows.reduce((sum,r)=>sum+(r.dst===ip?r.bytes:0),0);
+  const uploadBytes=demo.flows.reduce((sum,r)=>sum+(r.src===ip?r.bytes:0),0);
+  return {ip,downloadBytes,uploadBytes,bytes:downloadBytes+uploadBytes};
+ }).sort((a,b)=>b.bytes-a.bytes);
+ assert.deepEqual(Array.from(demo.topDevices,r=>({...r})),usage.slice(0,5));
+ const panel=vm.runInContext('state.data=demoData(60);devicesPanel()',context);
+ const expanded=vm.runInContext('sidebar()',context);
+ assert(expanded.includes('aria-expanded="true"')&&expanded.includes('aria-label="Collapse sidebar"'));
+ const compact=vm.runInContext('state.sidebarCollapsed=true;sidebar()',context);
+ assert(compact.includes('class="sidebar collapsed"')&&compact.includes('aria-expanded="false"'));
+ assert(compact.includes('aria-label="Expand sidebar"'));
+ for(const label of ['Overview','Flow explorer','Endpoints','History','Interfaces','Exporter','Diagnostics','Collector guide']){
+  assert(compact.includes(`aria-label="${label}" title="${label}"`));
+ }
+ assert(compact.includes('data-nav="flows" aria-label="Flow explorer" title="Flow explorer" aria-current="page"'));
+ const mobile=vm.runInContext('state.mobile=true;sidebar()',context);
+ assert(mobile.includes('class="sidebar open"'));
+ vm.runInContext('state.mobile=false;state.sidebarCollapsed=false;',context);
+ const asn=vm.runInContext(`state.data.destinationAsns=[{name:'Unknown / local',bytes:50},{name:'AS64500',holder:'Example network',bytes:10}];asnPanel()`,context);
+ assert(!asn.includes('Unknown / local'));
+ assert(asn.includes('Example network<small>AS64500</small>'));
+ assert(vm.runInContext('state.ignoreUnknownLocal=false;asnPanel()',context).includes('Unknown / local'));
+ assert.equal(panel.match(/class="device-row"/g).length,5);
+ assert(panel.includes(`data-endpoint="${usage[0].ip}"`));
+ assert(panel.includes(demo.enrichment[usage[0].ip].hostname));
+ const single=vm.runInContext(`state.data={topDevices:[{ip:'10.0.0.1',downloadBytes:75,uploadBytes:25,bytes:100}]};devicesPanel()`,context);
+ assert(single.includes('class="device-name">10.0.0.1</span>'));
+ assert(single.includes('--download:75.0%'));
+ const escaped=vm.runInContext(`state.data.enrichment={'10.0.0.1':{hostname:'<img src=x>'}};devicesPanel()`,context);
+ assert(!escaped.includes('<img'));
+ assert(escaped.includes('&lt;img'));
+ assert(vm.runInContext('state.data.topDevices=[];devicesPanel()',context).includes('No internet traffic'));
  vm.runInContext('state.data=demoData(60);state.search="";state.cidr="10.10.0.0/16";state.port="443"',context);
  assert(vm.runInContext('filteredFlows().filter(demoMatch).length',context)>0);
  vm.runInContext('state.port="65535"',context);
  assert.equal(vm.runInContext('filteredFlows().filter(demoMatch).length',context),0);
- console.log('Frontend checks passed: escaping, endpoint search, enriched CSV, and demo data.');
+ console.log('Frontend checks passed: escaping, endpoint search, CSV, sidebar, AS ranking, device usage, and demo data.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

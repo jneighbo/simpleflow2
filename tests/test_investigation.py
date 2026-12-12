@@ -75,7 +75,29 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(sum(int(r['bytes']) for r in csv_rows),2103*20000)
         summary=self.c.snapshot();self.assertEqual(len(summary['flows']),50)
         self.assertEqual(summary['totals']['flows'],2103)
+        self.assertEqual(summary['topDevices'],[dict(ip='10.0.0.7',downloadBytes=0,uploadBytes=2103*20000,bytes=2103*20000)])
         self.assertAlmostEqual(sum(b['egress'] for b in summary['series'])*75/8,2103*20000)
+
+    def test_top_devices_rank_internet_traffic_for_the_selected_window(self):
+        now=time.time()
+        base=Decoder().decode(v5(),PEER)[0]
+        remote='203.0.113.42'
+        def flow(src,dst,size,when=now):
+            return dict(base,src=src,dst=dst,bytes=size,received=when)
+        records=[flow(remote,f'10.0.0.{i}',i*100) for i in range(1,7)]
+        records.extend([
+            flow('10.0.0.1',remote,550),     # First by combined usage.
+            flow('10.0.0.2','10.0.0.3',9000),
+            flow(remote,'198.51.100.1',9000),
+            flow('10.0.0.2',remote,9000,now-3600),
+        ])
+        with patch.object(self.c.decoder,'decode',return_value=records):
+            self.c.ingest(v5(),PEER)
+        devices=self.c.snapshot(minutes=15)['topDevices']
+        self.assertEqual([r['ip'] for r in devices],[f'10.0.0.{i}' for i in (1,6,5,4,3)])
+        self.assertEqual(devices[0],dict(ip='10.0.0.1',downloadBytes=100,uploadBytes=550,bytes=650))
+        self.assertEqual(devices[-1],dict(ip='10.0.0.3',downloadBytes=300,uploadBytes=0,bytes=300))
+        self.assertEqual(self.c.snapshot(params={'start':now-1800,'end':now})['topDevices'],[])
 
     def test_filter_combinations_and_cached_intelligence(self):
         self.seed(3)
@@ -99,6 +121,7 @@ class InvestigationTests(unittest.TestCase):
 
     def test_endpoint_and_conversation_retrieve_both_directions(self):
         self.c.ingest(biflow(),PEER)
+        self.assertEqual(self.c.snapshot()['topDevices'],[dict(ip='10.0.0.7',downloadBytes=9000,uploadBytes=2000,bytes=11000)])
         e=self.c.store.endpoint('10.0.0.7',{})
         self.assertEqual((e['endpoint']['sent'],e['endpoint']['receivedBytes']),(2000,9000))
         self.assertEqual(e['peers'][0]['name'],'203.0.113.42')

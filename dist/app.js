@@ -1,5 +1,6 @@
 'use strict';
 const paths = {
+ sidebar:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM9 4v16m7-11-3 3 3 3',
  wave:'M2 14h4V6h5v12h5V9h6', grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  flows:'M4 5h16M4 12h16M4 19h16M7 3v4M17 10v4M10 17v4', network:'M12 3v7M5 17v-4h14v4M3 17h4v4H3zM10 3h4v4h-4zM17 17h4v4h-4z',
  server:'M4 3h16v7H4zM4 14h16v7H4zM7 6.5h.01M7 17.5h.01M15 6.5h2M15 17.5h2', activity:'M2 12h5l3-8 4 16 3-8h5',
@@ -24,7 +25,9 @@ const chartBinSeconds = d => d.minutes*60/Math.max(1,d.series.length);
 const timeLabel = t => new Date(t).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
 const pct = (n,total) => total ? (n/total*100).toFixed(1) : '0.0';
 const palette=['#3e815c','#91b49a','#c7d6a6','#a4b7cf','#b7a8cb','#d7c69d'];
-const state={view:'overview',minutes:60,paused:false,chart:'bandwidth',search:'',protocol:'all',direction:'all',application:'all',page:0,sort:'bytes',order:-1,data:null,demo:false,connection:'connecting',mobile:false,...investigationDefaults()};
+const state={view:'overview',minutes:60,paused:false,chart:'bandwidth',search:'',protocol:'all',direction:'all',application:'all',page:0,sort:'bytes',order:-1,data:null,demo:false,connection:'connecting',mobile:false,sidebarCollapsed:false,...investigationDefaults()};
+const sidebarKey='simpleflow-sidebar-collapsed';
+try{state.sidebarCollapsed=localStorage.getItem(sidebarKey)==='true';}catch{/* Storage may be unavailable. */}
 let timer,toastTimer,lastFocus,focusedBeforeOverlay;
 
 const endpointInfo = ip => state.data.enrichment?.[ip] || {};
@@ -54,9 +57,13 @@ function demoData(minutes){
  }
  for(let i=0;i<records.length;i+=2){const a=records[i],b=records[i+1];a.flowRecordId=b.flowRecordId='demo-'+i;a.biflowLeg='forward';b.biflowLeg='reverse';Object.assign(b,{src:a.dst,dst:a.src,srcPort:a.dstPort,dstPort:a.srcPort,protocol:a.protocol,protocolNumber:a.protocolNumber,application:a.application,received:a.received,direction:a.direction==='Ingress'?'Egress':'Ingress',duration:a.duration,durationScope:'shared conversation'});a.durationScope='shared conversation';a.version=b.version=10;b.flags=a.protocol==='TCP'?b.flags:0;}
  const series=Array.from({length:48},(_,i)=>({time:now-minutes*60000+i*minutes*60000/48,ingress:0,egress:0,internal:0,flows:0}));
- const protocols={},apps={},talkers={},interfaces={};let totalBytes=0,packets=0;
+ const protocols={},apps={},talkers={},devices={},interfaces={};let totalBytes=0,packets=0;
  for(const r of records){
   totalBytes+=r.bytes;packets+=r.packets;
+  const incoming=r.direction==='Ingress',ip=incoming?r.dst:r.src;
+  const device=devices[ip]??={ip,downloadBytes:0,uploadBytes:0,bytes:0};
+  device[incoming?'downloadBytes':'uploadBytes']+=r.bytes;
+  device.bytes+=r.bytes;
   const index=Math.min(47,Math.floor((r.received*1000-(now-minutes*60000))/(minutes*60000/48)));
   series[index][r.direction.toLowerCase()]+=r.bytes*8/(minutes*60/48);series[index].flows++;
   for(const [map,key] of [[protocols,r.protocol],[apps,r.application],[talkers,r.src]]){map[key]??={name:key,bytes:0,packets:0,flows:0};map[key].bytes+=r.bytes;map[key].packets+=r.packets;map[key].flows++;}
@@ -66,7 +73,7 @@ function demoData(minutes){
  const enrichment={};
  hosts.forEach((ip,i)=>enrichment[ip]={hostname:`workstation-${i+1}.example`,dnsStatus:'resolved',bgpStatus:'not_applicable',asns:[],prefix:null});
  destinations.forEach((ip,i)=>enrichment[ip]={hostname:`edge-${i+1}.service.example`,dnsStatus:'resolved',bgpStatus:'resolved',asns:[{asn:64500+i,holder:['Example Cloud','Example Network','Example Transit'][i%3]}],prefix:ip.split('.').slice(0,3).join('.')+'.0/24',source:'Simulated data',bgpUpdated:now/1000});
- return {mode:'demo',now,minutes,enrichment,enrichmentStatus:{rdns:true,asn:true,pending:0,errors:0},totals:{bytes:totalBytes,packets,flows:records.length,exportRecords:records.length/2,sources:Object.keys(talkers).length,bps:totalBytes*8/(minutes*60),pps:packets/(minutes*60)},series,protocols:sorted(protocols),applications:sorted(apps),talkers:sorted(talkers),interfaces:Object.values(interfaces),flows:records.sort((a,b)=>b.received-a.received),flowLimit:2400,flowTruncated:false,exporter:{name:'edge-router-01',ip:'10.10.0.1',port:2055,lastSeen:now/1000,versions:[10],status:'healthy',uptime:1284576,retentionHours:24,networks:['10.10.0.0/16'],stats:{datagrams:82416,records:2184602,malformed_datagrams:0,rejected_exporter_datagrams:0,sequence_missing_packets:0,unknown_template_sets:0,options_records:1284},templates:[{id:256,version:9,domain:0,fields:19,options:false,age:17},{id:257,version:9,domain:0,fields:5,options:true,age:17}],lastError:null}};
+ return {mode:'demo',now,minutes,enrichment,enrichmentStatus:{rdns:true,asn:true,pending:0,errors:0},totals:{bytes:totalBytes,packets,flows:records.length,exportRecords:records.length/2,sources:Object.keys(talkers).length,bps:totalBytes*8/(minutes*60),pps:packets/(minutes*60)},series,protocols:sorted(protocols),applications:sorted(apps),talkers:sorted(talkers),topDevices:sorted(devices).slice(0,5),interfaces:Object.values(interfaces),flows:records.sort((a,b)=>b.received-a.received),flowLimit:2400,flowTruncated:false,exporter:{name:'edge-router-01',ip:'10.10.0.1',port:2055,lastSeen:now/1000,versions:[10],status:'healthy',uptime:1284576,retentionHours:24,networks:['10.10.0.0/16'],stats:{datagrams:82416,records:2184602,malformed_datagrams:0,rejected_exporter_datagrams:0,sequence_missing_packets:0,unknown_template_sets:0,options_records:1284},templates:[{id:256,version:9,domain:0,fields:19,options:false,age:17},{id:257,version:9,domain:0,fields:5,options:true,age:17}],lastError:null}};
 }
 
 async function loadData(initial=false){
@@ -85,31 +92,46 @@ async function loadData(initial=false){
  }catch(error){
   if(serial!==requestSerial)return;
   if(initial&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){state.demo=true;state.data=demoData(state.minutes);state.connection='connected';await loadInvestigation(serial);}
-  else{state.connection='disconnected';if(!state.data){state.data={...demoData(state.minutes),mode:'live',totals:{bytes:0,packets:0,flows:0,sources:0,bps:0,pps:0},series:[],flows:[],protocols:[],applications:[],talkers:[],interfaces:[],exporter:{name:'Local collector',ip:'—',port:2055,status:'idle',stats:{},templates:[],networks:[],versions:[]}};}}
+  else{state.connection='disconnected';if(!state.data){state.data={...demoData(state.minutes),mode:'live',totals:{bytes:0,packets:0,flows:0,sources:0,bps:0,pps:0},series:[],flows:[],protocols:[],applications:[],talkers:[],topDevices:[],interfaces:[],exporter:{name:'Local collector',ip:'—',port:2055,status:'idle',stats:{},templates:[],networks:[],versions:[]}};}}
  }
  if(serial===requestSerial&&!document.querySelector('.drawer,.modal')){updateRoute();render();}
 }
 function themeSelector(){const preference=document.documentElement.dataset.themePreference||'light';return `<label class="theme-control"><span>Theme</span><select id="theme-select" aria-label="Theme">${[['light','Light'],['dark','Dark'],['system','System']].map(([value,label])=>`<option value="${value}" ${value===preference?'selected':''}>${label}</option>`).join('')}</select></label>`;}
 function textSizeSelector(){const size=document.documentElement.dataset.textSize||'100';return `<label class="text-size-control"><span>Text size</span><select id="text-size-select" aria-label="Text size">${[100,125,150,175,200].map(value=>`<option value="${value}" ${String(value)===size?'selected':''}>${value}%</option>`).join('')}</select></label>`;}
 function chartGeometry(){const scale=Number(document.documentElement.dataset.textSize||100)/100;return {width:720,height:207+60*(scale-1),left:(state.chart==='flows'?49:95)*scale,right:11*scale,top:14,bottom:29*scale,scale};}
-function navItem(id,label,ico,count=''){return `<button class="nav-item ${state.view===id?'active':''}" data-nav="${id}" ${state.view===id?'aria-current="page"':''}>${icon(ico)}${label}${count?`<span class="count">${count}</span>`:''}</button>`;}
-function render(){
- const sidebarScroll=document.querySelector('.sidebar')?.scrollTop||0;
- const active=document.activeElement;const focus=['INPUT','SELECT'].includes(active?.tagName)&&active.id?{id:active.id,start:active.selectionStart,end:active.selectionEnd}:null;
- const data=state.data,e=data.exporter;const titles={overview:'Overview',flows:'Flow explorer',interfaces:'Interfaces',exporter:'Exporter',diagnostics:'Diagnostics',endpoints:'Endpoints',endpoint:'Endpoint',conversation:'Conversation',history:'History'};
- document.title=`${titles[state.view]} · SimpleFlow`;
- document.getElementById('app').innerHTML=`
- <aside class="sidebar ${state.mobile?'open':''}" aria-label="Main navigation">
-  <a href="#overview" class="brand" data-nav="overview"><span class="brand-mark">${icon('wave')}</span>SimpleFlow<span class="brand-dot">.</span></a>
+function navItem(id,label,ico,count=''){
+ return `<button id="nav-${id}" class="nav-item ${state.view===id?'active':''}" data-nav="${id}" aria-label="${label}" title="${label}" ${state.view===id?'aria-current="page"':''}>
+  ${icon(ico)}<span class="nav-text">${label}</span>${count?`<span class="count">${count}</span>`:''}
+ </button>`;
+}
+function sidebar(){
+ const e=state.data.exporter,collapsed=state.sidebarCollapsed&&!state.mobile;
+ const action=collapsed?'Expand sidebar':'Collapse sidebar';
+ return `<aside id="sidebar" class="sidebar ${state.mobile?'open':collapsed?'collapsed':''}" aria-label="Main navigation">
+  <div class="sidebar-heading">
+   <a href="#overview" id="sidebar-home" class="brand" data-nav="overview" aria-label="SimpleFlow home" title="SimpleFlow home">
+    <span class="brand-mark">${icon('wave')}</span><span class="brand-name">SimpleFlow<span class="brand-dot">.</span></span>
+   </a>
+   <button id="sidebar-toggle" class="sidebar-toggle" data-action="toggle-sidebar" aria-controls="sidebar" aria-expanded="${!collapsed}" title="${action}" aria-label="${action}">${icon('sidebar')}</button>
+  </div>
   <div class="workspace"><div class="workspace-icon">${icon('network')}</div><div><strong>Network observatory</strong><small>Single-exporter workspace</small></div></div>
   <div class="nav-label">OBSERVE</div>${navItem('overview','Overview','grid')}${navItem('flows','Flow explorer','flows')}${navItem('endpoints','Endpoints','globe')}${navItem('history','History','clock')}${navItem('interfaces','Interfaces','network')}
   <div class="nav-label spaced">COLLECT</div>${navItem('exporter','Exporter','server','1')}${navItem('diagnostics','Diagnostics','activity')}
-  <div class="sidebar-bottom"><button class="nav-item" data-action="guide">${icon('help')}Collector guide</button><div class="collector-state"><div class="eyebrow"><span class="pulse"></span>${state.demo?'DEMO WORKSPACE':state.connection==='disconnected'?'COLLECTOR OFFLINE':'LOCAL COLLECTOR'}</div><p>${state.demo?'A little clarity. A lot of insight.':e.status==='healthy'?'Your exporter is connected.':'Waiting for export packets.'}</p><small>${state.demo?'Explore with sample traffic':'UDP / '+e.port+' · one exporter'}</small></div><div class="side-footer"><div class="avatar">OP</div><div><strong>Network operator</strong><small>SimpleFlow / v2.0</small></div></div></div>
- </aside>
- <div class="main-shell"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Toggle navigation">${icon('menu')}</button><span>Workspace</span>${icon('chevron')}<strong>${titles[state.view]}</strong></div><div class="topbar-right">${themeSelector()}${textSizeSelector()}<span class="updated">${state.paused?'REFRESH PAUSED':'UPDATED '+timeLabel(data.now)}</span><span class="tag ${state.demo?'amber':state.connection==='disconnected'?'amber':'green'}"><span class="${state.demo?'demo-dot':'pulse'}"></span>${state.demo?'Demo data':state.connection==='disconnected'?'Disconnected':'Live collector'}</span><div class="top-separator"></div><button class="icon-btn" data-action="guide" aria-label="Open help">${icon('help')}</button><div class="user-avatar" aria-label="Network operator">OP</div></div></header>
+  <div class="sidebar-bottom"><button id="nav-guide" class="nav-item" data-action="guide" aria-label="Collector guide" title="Collector guide">${icon('help')}<span class="nav-text">Collector guide</span></button><div class="collector-state"><div class="eyebrow"><span class="pulse"></span>${state.demo?'DEMO WORKSPACE':state.connection==='disconnected'?'COLLECTOR OFFLINE':'LOCAL COLLECTOR'}</div><p>${state.demo?'A little clarity. A lot of insight.':e.status==='healthy'?'Your exporter is connected.':'Waiting for export packets.'}</p><small>${state.demo?'Explore with sample traffic':'UDP / '+e.port+' · one exporter'}</small></div><div class="side-footer"><div class="avatar">OP</div><div><strong>Network operator</strong><small>SimpleFlow / v2.0</small></div></div></div>
+ </aside>`;
+}
+function render(){
+ const sidebarScroll=document.querySelector('.sidebar')?.scrollTop||0;
+ const active=document.activeElement;
+ const focus=active?.id&&active.matches('input,select,.device-row,.sidebar button,.sidebar a')?{id:active.id,start:active.selectionStart,end:active.selectionEnd}:null;
+ const data=state.data,e=data.exporter;const titles={overview:'Overview',flows:'Flow explorer',interfaces:'Interfaces',exporter:'Exporter',diagnostics:'Diagnostics',endpoints:'Endpoints',endpoint:'Endpoint',conversation:'Conversation',history:'History'};
+ document.title=`${titles[state.view]} · SimpleFlow`;
+ document.getElementById('app').innerHTML=`
+ ${sidebar()}
+ <div class="main-shell"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="${state.mobile}">${icon('menu')}</button><span>Workspace</span>${icon('chevron')}<strong>${titles[state.view]}</strong></div><div class="topbar-right">${themeSelector()}${textSizeSelector()}<span class="updated">${state.paused?'REFRESH PAUSED':'UPDATED '+timeLabel(data.now)}</span><span class="tag ${state.demo?'amber':state.connection==='disconnected'?'amber':'green'}"><span class="${state.demo?'demo-dot':'pulse'}"></span>${state.demo?'Demo data':state.connection==='disconnected'?'Disconnected':'Live collector'}</span><div class="top-separator"></div><button class="icon-btn" data-action="guide" aria-label="Open help">${icon('help')}</button><div class="user-avatar" aria-label="Network operator">OP</div></div></header>
  <main class="page"><div class="page-heading"><div><h1>${{overview:'Your network, in focus.',flows:'Every flow. Full context.',interfaces:'Follow the traffic.',exporter:'One exporter. Complete visibility.',diagnostics:'Under the hood.',endpoints:'Know your endpoints.',endpoint:'An endpoint, in context.',conversation:'Both sides of the conversation.',history:'The bigger picture.'}[state.view]}</h1><p>${{overview:'A clear view of what’s moving through your network.',flows:'Inspect conversations, trace endpoints, and find the details that matter.',interfaces:'Understand ingress and egress across your exporter’s interfaces.',exporter:'Your source of truth for flow telemetry.',diagnostics:'Collector health, export integrity, and template visibility.',endpoints:'Devices, destinations, and the traffic between them.',endpoint:'Traffic history, peers, and endpoint intelligence.',conversation:'Inspect paired export directions and their individual counters.',history:'Longer-term traffic summaries, stored locally.'}[state.view]}</p></div><div class="heading-actions"><button class="btn" data-action="pause" aria-label="${state.paused?'Resume':'Pause'} automatic refresh">${icon(state.paused?'play':'pause')}${state.paused?'Resume':'Pause'}</button><select class="range-select" id="time-range" aria-label="Time range">${[[15,'Last 15 minutes'],[60,'Last 1 hour'],[360,'Last 6 hours'],[1440,'Last 24 hours'],[10080,'Last 7 days'],[43200,'Last 30 days']].map(([v,t])=>`<option value="${v}" ${state.minutes===v?'selected':''}>${t}</option>`).join('')}</select><button class="btn primary" data-action="export">${icon('download')}Export</button></div></div>
  ${state.connection==='disconnected'?`<div class="notice warning">${icon('info')}The collector is unreachable. ${data.totals.flows?'Showing the last successful snapshot.':'Start collector.py and refresh this page.'}</div>`:''}
- ${state.view==='overview'?alertsPanel()+comparisonPanel()+overview()+asnPanel():state.view==='flows'?enhancedFlowExplorer():state.view==='endpoints'?endpointsView():state.view==='endpoint'?endpointView():state.view==='conversation'?conversationView():state.view==='history'?historyView():state.view==='interfaces'?interfaceView():state.view==='exporter'?exporterView():enhancedDiagnostics()}
+ ${state.view==='overview'?alertsPanel()+comparisonPanel()+overview():state.view==='flows'?enhancedFlowExplorer():state.view==='endpoints'?endpointsView():state.view==='endpoint'?endpointView():state.view==='conversation'?conversationView():state.view==='history'?historyView():state.view==='interfaces'?interfaceView():state.view==='exporter'?exporterView():enhancedDiagnostics()}
  <footer class="page-footer"><span>${icon('shield')}${state.demo?'Demonstration workspace · all traffic is simulated':'Stored locally · raw, unscaled export counters'}</span><span>Made for the details. Built for clarity. <span class="mono">SIMPLEFLOW</span></span></footer></main></div>`;
  document.querySelector('.sidebar').scrollTop=sidebarScroll;
  if(focus){const el=document.getElementById(focus.id);el?.focus();if(focus.start!=null)el?.setSelectionRange(focus.start,focus.end);}
@@ -124,9 +146,10 @@ function metric(label,value,u,ico,foot,idx){
 function overview(){
  const d=state.data,t=d.totals,b=unit(t.bps,1000,['bps','Kbps','Mbps','Gbps']),volume=unit(t.bytes,1000,['B','KB','MB','GB','TB']);
  return `${statusStrip()}<section class="metrics" aria-label="Traffic metrics">${metric('Average throughput',b.value,b.unit,'activity',`<span class="change">${icon('arrowUp')}${rate(Math.max(0,...d.series.map(p=>p.ingress+p.egress+p.internal)))}</span> peak`,0)}${metric('Flow directions',fmt(t.flows),'flows','flows',`${fmt(t.exportRecords??t.flows)} exported records`,1)}${metric('Data transferred',volume.value,volume.unit,'folder',`${fmt(t.packets)} packets observed`,2)}${metric('Unique sources',fmt(t.sources),'hosts','globe','Distinct source addresses',3)}</section>
- <div class="grid-primary"><section class="panel"><div class="panel-head"><div><h2>Traffic over time</h2><p>Bandwidth in Mbps · hover for MB transferred per interval.</p></div><div class="segmented" aria-label="Chart metric"><button data-chart="bandwidth" class="${state.chart==='bandwidth'?'active':''}">Bandwidth</button><button data-chart="flows" class="${state.chart==='flows'?'active':''}">Flow rate</button></div></div>${trafficChart()}<div class="chart-bottom"><span>AVERAGE <strong>${megabits(t.bps)}</strong></span><span>VOLUME <strong>${megabytes(t.bytes)}</strong></span><span class="right">${icon('clock')}By receipt time</span></div></section>${protocolPanel()}</div>
- <div class="grid-secondary"><section class="panel"><div class="panel-head"><div><h2>Top talkers</h2><p>Source addresses moving the most data.</p></div><button class="panel-link" data-nav="flows">Explore flows ${icon('arrow')}</button></div>${talkersTable()}<div class="table-foot"><span>Ranked by bytes · selected time range</span><span class="mono">${t.sources} sources</span></div></section>${applicationsPanel()}</div>
- <section class="panel flow-panel"><div class="panel-head"><div><h2>Recent flows <span class="flow-count">/ ${fmt(t.flows)}</span></h2><p>A closer look at the conversations behind the charts.</p></div><button class="panel-link" data-nav="flows">View all flows ${icon('arrow')}</button></div>${flowTable(d.flows.slice(0,5),false)}<div class="table-foot"><span>Click any flow to inspect its full record</span><span>Raw export counters ${icon('info')}</span></div></section>`;
+ <div class="grid-primary"><section class="panel"><div class="panel-head"><div><h2>Traffic over time</h2><p>Bandwidth in Mbps · hover for MB transferred per interval.</p></div><div class="segmented" aria-label="Chart metric"><button data-chart="bandwidth" class="${state.chart==='bandwidth'?'active':''}">Bandwidth</button><button data-chart="flows" class="${state.chart==='flows'?'active':''}">Flow rate</button></div></div>${trafficChart()}<div class="chart-bottom"><span>AVERAGE <strong>${megabits(t.bps)}</strong></span><span>VOLUME <strong>${megabytes(t.bytes)}</strong></span><span class="right">${icon('clock')}By receipt time</span></div></section>${devicesPanel()}</div>
+ <div class="grid-secondary"><section class="panel top-talkers"><div class="panel-head"><div><h2>Top talkers</h2><p>Source addresses moving the most data.</p></div><button class="panel-link" data-nav="flows">Explore flows ${icon('arrow')}</button></div>${talkersTable()}<div class="table-foot"><span>Ranked by bytes · selected time range</span><span class="mono">${t.sources} sources</span></div></section>${asnPanel()}</div>
+ <section class="panel flow-panel"><div class="panel-head"><div><h2>Recent flows <span class="flow-count">/ ${fmt(t.flows)}</span></h2><p>A closer look at the conversations behind the charts.</p></div><button class="panel-link" data-nav="flows">View all flows ${icon('arrow')}</button></div>${flowTable(d.flows.slice(0,5),false)}<div class="table-foot"><span>Click any flow to inspect its full record</span><span>Raw export counters ${icon('info')}</span></div></section>
+ ${applicationsPanel()}`;
 }
 function smoothPath(points){if(!points.length)return '';let p=`M${points[0][0]},${points[0][1]}`;for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];p+=` C${(a[0]+b[0])/2},${a[1]} ${(a[0]+b[0])/2},${b[1]} ${b[0]},${b[1]}`;}return p;}
 function trafficChart(){
@@ -150,10 +173,29 @@ function chartTooltip(row){
  const rows=[['Ingress',volume('ingress')],['Egress',volume('egress')],['Internal / transit',volume('internal')]];
  return `${header}<div class="chart-tip-caption">Transferred in this ${decimalUnit(seconds,'s')} interval</div><div class="chart-tip-values">${rows.map(([label,value])=>`<span>${label}</span><strong>${megabytes(value)}</strong>`).join('')}<span class="chart-tip-total">Total</span><strong class="chart-tip-total">${megabytes(rows.reduce((sum,[,value])=>sum+value,0))}</strong></div>`;
 }
-function protocolPanel(){
- const d=state.data,total=d.totals.bytes;let offset=0;
- const arcs=d.protocols.map((p,i)=>{const percent=total?p.bytes/total*100:0;const svg=`<circle cx="82" cy="82" r="62" fill="none" stroke="${palette[i%palette.length]}" stroke-width="17" pathLength="100" stroke-dasharray="${Math.max(0,percent-.7)} ${100-Math.max(0,percent-.7)}" stroke-dashoffset="${-offset}"/>`;offset+=percent;return svg;}).join('');
- return `<section class="panel protocol-panel"><div class="panel-head"><div><h2>Protocol mix</h2><p>Traffic composition by volume.</p></div><button class="icon-btn" data-action="protocol-help" aria-label="About protocol distribution">${icon('info')}</button></div><div class="donut-wrap"><svg viewBox="0 0 164 164" role="img" aria-label="Protocol distribution: ${d.protocols.map(p=>`${p.name} ${pct(p.bytes,total)} percent`).join(', ')}"><circle cx="82" cy="82" r="62" fill="none" stroke="#f0f3ec" stroke-width="17"/>${arcs}</svg><div class="donut-center"><strong>${bytes(total).split(' ')[0]}</strong><span>${bytes(total).split(' ')[1]} transferred</span></div></div><div class="protocols">${d.protocols.length?d.protocols.slice(0,5).map((p,i)=>`<button class="protocol-row" data-protocol="${escapeHtml(p.name)}"><i class="legend-dot" style="--c:${palette[i%palette.length]}"></i><span class="protocol-name">${escapeHtml(p.name)}</span><span class="bytes">${bytes(p.bytes)}</span><span class="pct">${pct(p.bytes,total)}%</span></button>`).join(''):'<p class="muted">No protocol data yet.</p>'}</div></section>`;
+function devicesPanel(){
+ const devices=state.data.topDevices||[];
+ const rows=devices.map(({ip,downloadBytes,uploadBytes,bytes:total})=>{
+  const hostname=endpointInfo(ip).hostname;
+  const name=escapeHtml(hostname||ip),label=hostname?`${name} (${escapeHtml(ip)})`:name;
+  const download=bytes(downloadBytes),upload=bytes(uploadBytes);
+  return `<button class="device-row" id="device-${escapeHtml(ip)}" data-endpoint="${escapeHtml(ip)}" title="${label} · ${bytes(total)} total"
+    aria-label="View traffic for ${label}, ${download} downloaded, ${upload} uploaded">
+   <span class="device-name">${name}</span>
+   <span class="device-split" aria-hidden="true" style="--download:${pct(downloadBytes,total)}%"></span>
+   <span class="device-download">${download}</span><span>${upload}</span><strong class="device-total">${bytes(total)}</strong>
+  </button>`;
+ }).join('');
+ return `<section class="panel device-panel">
+  <div class="panel-head"><div><h2>Who’s using the internet?</h2><p>Top devices by total data used.</p></div></div>
+  <div class="device-list">${rows?`
+   <div class="device-labels">
+    <span>Device</span><span class="device-share">Download / upload split</span>
+    <span class="device-download"><i class="legend-dot" style="--c:var(--down)"></i>Download</span>
+    <span><i class="legend-dot" style="--c:var(--up)"></i>Upload</span><span class="device-total">Total</span>
+   </div>${rows}`:'<p class="device-empty">No internet traffic from local devices in this time range.</p>'}
+  </div>
+ </section>`;
 }
 function talkersTable(){
  const d=state.data;return `<div class="table-wrap"><table><thead><tr><th>SOURCE ADDRESS</th><th>TRAFFIC</th><th>FLOWS</th><th>SHARE</th></tr></thead><tbody>${d.talkers.slice(0,5).map((r,i)=>`<tr class="clickable" tabindex="0" role="button" aria-label="Explore source ${r.name}" data-endpoint="${escapeHtml(r.name)}"><td class="ip-cell"><span class="rank">0${i+1}</span>${escapeHtml(r.name)}${endpointMeta(r.name)}</td><td class="traffic-cell"><div><div class="bar-track"><div class="bar-fill" style="width:${pct(r.bytes,d.talkers[0].bytes)}%"></div></div><span class="mono">${bytes(r.bytes)}</span></div></td><td class="mono">${fmt(r.flows)}</td><td class="mono">${pct(r.bytes,d.totals.bytes)}%</td></tr>`).join('')}</tbody></table>${!d.talkers.length?empty('No talkers yet','Source addresses will appear when your exporter sends flows.'):''}</div>`;
@@ -191,7 +233,6 @@ document.addEventListener('click',async event=>{
  if(target.dataset.nav){event.preventDefault();navigate(target.dataset.nav);return;}
  if(target.dataset.flow){showFlow(target.dataset.flow);return;}
  if(target.dataset.source){state.search=target.dataset.source;state.protocol=state.direction=state.application='all';navigate('flows');return;}
- if(target.dataset.protocol){clearFilters();state.protocol=target.dataset.protocol;state.search='';state.direction=state.application='all';navigate('flows');return;}
  if(target.dataset.application){clearFilters();state.application=target.dataset.application;state.search='';state.direction=state.protocol='all';navigate('flows');return;}
  if(target.dataset.chart){state.chart=target.dataset.chart;render();return;}
  if(target.dataset.page){state.page+=Number(target.dataset.page);await refreshInvestigation();return;}
@@ -202,8 +243,13 @@ document.addEventListener('click',async event=>{
   case 'guide':showGuide();break;
   case 'close':closeOverlay();break;
   case 'menu':state.mobile=!state.mobile;render();break;
+  case 'toggle-sidebar':
+   state.sidebarCollapsed=target.getAttribute('aria-expanded')==='true';
+   state.mobile=false;
+   try{localStorage.setItem(sidebarKey,String(state.sidebarCollapsed));}catch{/* Keep this choice for the current tab. */}
+   render();
+   break;
   case 'clear-filters':clearFilters();await refreshInvestigation();break;
-  case 'protocol-help':showToast('Share of raw exported bytes, grouped by IP protocol. Click a protocol to inspect its flows.');break;
   case 'copy-command':try{await navigator.clipboard.writeText('python3 collector.py --exporter 10.10.0.1 --name edge-router-01 --networks 10.10.0.0/16');showToast('Collector command copied. Replace the exporter IP before running.');}catch{showToast('Clipboard unavailable. Select and copy the command above.');}break;
  }
 });
@@ -227,4 +273,15 @@ document.addEventListener('pointermove',event=>{
 });
 document.addEventListener('pointerout',event=>{if(event.target.closest('#traffic-chart')&&!event.relatedTarget?.closest('#traffic-chart')){const tip=document.getElementById('chart-tip');if(tip)tip.hidden=true;document.getElementById('chart-crosshair')?.setAttribute('visibility','hidden');}});
 window.addEventListener('hashchange',()=>{readRoute();resetInvestigation();loadData();});
-(async()=>{readRoute();state.demo=new URLSearchParams(location.search).get('demo')==='1';attachInvestigationEvents();await loadData(true);timer=setInterval(()=>{if(!state.paused&&!document.hidden&&!document.querySelector('.drawer,.modal')&&!['INPUT','SELECT'].includes(document.activeElement?.tagName)&&state.page===0){if(state.view==='flows')state.anchor=null;loadData();}},5000);})();
+(async () => {
+ readRoute();
+ state.demo = new URLSearchParams(location.search).get('demo') === '1';
+ attachInvestigationEvents();
+ await loadData(true);
+ timer = setInterval(() => {
+  const editing = document.activeElement?.matches('input:not([type="checkbox"]), select');
+  if (state.paused || document.hidden || editing || document.querySelector('.drawer,.modal') || state.page !== 0) return;
+  if (state.view === 'flows') state.anchor = null;
+  loadData();
+ }, 5000);
+})();
