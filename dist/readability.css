@@ -10,9 +10,11 @@
 .sidebar>*{flex-shrink:0}
 .page-heading,.heading-actions,.panel-head,.legend,.chart-bottom,.table-foot,.status-strip,.metric-foot,.interface-split{flex-wrap:wrap}
 .heading-actions{max-width:none}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
+.investigation-controls .heading-actions{margin:0 0 0 auto}
 .metric-value{white-space:normal;overflow-wrap:anywhere}
 /* Keep the Overview card's footprint even when fewer than five devices are active. */
-.device-panel{container-type:inline-size;display:flex;flex-direction:column;--down:#68a381;--up:#c7b87d}
+.device-panel{container-type:inline-size;display:flex;flex-direction:column}
 .device-list{
  flex:1;display:grid;grid-template-rows:auto repeat(5,1fr);padding:0 21px 10px;
  font-size:.625rem;min-height:calc(max(172px,10.75rem) + 4lh + 50px)
@@ -96,6 +98,9 @@
 .sidebar-heading{container-type:inline-size;display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
 .sidebar-heading .brand{padding-inline:0;gap:7px}
 .sidebar-heading .brand-name{font-size:clamp(15px,16cqi - 10px,1em)}
+.sidebar-icon{display:block;flex:none;width:20px;height:20px;fill:currentColor}
+.workspace-icon{flex:none}
+.nav-item .sidebar-icon{width:clamp(20px,1.25rem,24px);height:clamp(20px,1.25rem,24px)}
 .sidebar-toggle{
  display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:7px;
  color:#c5ddcf;background:#213e32;border:1px solid #365647
@@ -105,9 +110,7 @@
 .sidebar.collapsed+.main-shell{margin-left:var(--compact-sidebar)}
 .sidebar.collapsed :is(.brand-name,.workspace,.nav-label,.nav-text,.count,.collector-state,.side-footer){display:none}
 .sidebar.collapsed .sidebar-heading{flex-direction:column;gap:14px;margin-bottom:20px}
-.sidebar.collapsed .sidebar-toggle svg{transform:scaleX(-1)}
 .sidebar.collapsed .nav-item{justify-content:center;padding:12px 0}
-.sidebar.collapsed .nav-item svg{width:20px;height:20px}
 .sidebar.collapsed .nav-label.spaced+.nav-item{margin-top:22px}
 @media(max-width:1400px){
  :root:not([data-text-size="100"]) :is(.grid-primary,.grid-secondary,.detail-grid){grid-template-columns:1fr}
@@ -125,6 +128,7 @@
  :root[data-text-size="100"] .device-row{row-gap:3px}
 }
 @media(max-width:650px){
+ .investigation-controls .heading-actions{margin-left:0}
  .sidebar-toggle{display:none}
  .sidebar:not(.open){visibility:hidden}
  .sidebar.collapsed+.main-shell{margin-left:0}

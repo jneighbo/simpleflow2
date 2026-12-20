@@ -35,7 +35,9 @@ class HttpTests(unittest.TestCase):
         endpoint=json.loads(self.get('/api/endpoint?ip=10.0.0.7'))
         self.assertEqual(endpoint['totals']['flows'],2201)
     def test_bad_queries_fail_before_csv_headers(self):
-        for path in ('/api/flows?cidr=bad','/api/flows.csv?port=99999','/api/snapshot?minutes=nan'):
+        for path in ('/api/flows?cidr=bad','/api/flows.csv?port=99999','/api/snapshot?minutes=nan','/api/sankey?direction=invalid',
+                     '/api/flows?offset=99999999999999999999','/api/flows.csv?maxId=99999999999999999999',
+                     '/api/conversation?id=99999999999999999999','/api/endpoints?offset=99999999999999999999'):
             with self.assertRaises(HTTPError) as error:self.get(path)
             self.assertEqual(error.exception.code,400)
             error.exception.close()
@@ -44,3 +46,8 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(data['totals']['flows'],2201)
         self.assertEqual(data['previous']['totals']['flows'],0)
         self.assertEqual(len(data['series']),48)
+    def test_sankey_uses_all_records_in_snapshot_window(self):
+        snapshot=json.loads(self.get('/api/snapshot'))
+        paths=json.loads(self.get(f"/api/sankey?start={snapshot['start']}&end={snapshot['end']}&direction=Egress"))['paths']
+        self.assertEqual(sum(p['bytes'] for p in paths),2201*20000)
+        self.assertEqual(json.loads(self.get('/api/sankey?direction=Ingress'))['paths'],[])

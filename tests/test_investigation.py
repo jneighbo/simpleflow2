@@ -99,6 +99,35 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(devices[-1],dict(ip='10.0.0.3',downloadBytes=300,uploadBytes=0,bytes=300))
         self.assertEqual(self.c.snapshot(params={'start':now-1800,'end':now})['topDevices'],[])
 
+    def test_sankey_normalizes_biflow_and_counts_multi_origin_once(self):
+        self.c.ingest(biflow(),PEER)
+        device,peer='10.0.0.7','203.0.113.42'
+        intel={device:dict(hostname='kitchen.local'),peer:dict(asns=[
+            dict(asn=64501,holder='Example'),dict(asn=64500,holder='Example')])}
+        for direction,size in [('all',11000),('Ingress',9000),('Egress',2000)]:
+            data=self.c.store.sankey({'direction':direction},intel)
+            self.assertEqual(data['paths'],[dict(device=device,service='HTTPS',network='AS64500 / AS64501',bytes=size)])
+            self.assertEqual(data['deviceNames'],{device:'kitchen.local'})
+            self.assertEqual(data['networkNames'],{'AS64500 / AS64501':'Example'})
+        self.assertEqual(self.c.store.sankey({}, {})['paths'][0]['network'],peer)
+
+    def test_sankey_bounds_all_columns_without_losing_traffic(self):
+        now=time.time()
+        rows=[(now,f'10.0.0.{i}',f'203.0.113.{i}','Egress',f'Service {i}',i) for i in range(1,8)]
+        rows.extend([
+            (now,'10.0.0.1','10.0.0.2','Internal','Local',1000),
+            (now,'203.0.113.1','203.0.113.2','Transit','Transit',1000),
+            (now-3600,'10.0.0.8','203.0.113.8','Egress','Old',1000),
+            (now,'10.0.0.8','203.0.113.8','Egress','Unused',0),
+        ])
+        with self.c.db as db:
+            db.executemany('INSERT INTO flows(received,src,dst,direction,application,bytes) VALUES(?,?,?,?,?,?)',rows)
+        paths=self.c.store.sankey({'minutes':15},{})['paths']
+        self.assertEqual(len(paths),6)
+        self.assertEqual(sum(p['bytes'] for p in paths),28)
+        self.assertIn(dict(device=None,service=None,network=None,bytes=3),paths)
+        self.assertEqual(self.c.store.sankey({'start':now-120,'end':now},{})['paths'],[])
+
     def test_filter_combinations_and_cached_intelligence(self):
         self.seed(3)
         intel={'203.0.113.42':dict(hostname='=danger.example',asns=[dict(asn=64500,holder='Example Network')],prefix='203.0.113.0/24')}
@@ -110,6 +139,60 @@ class InvestigationTests(unittest.TestCase):
         self.assertIn("'=danger.example",data)
         for filters in [{'port':99999},{'flags':'INVALID'},{'cidr':'garbage'},{'start':100,'end':50},{'minutes':'nan'}]:
             with self.assertRaises(ValueError):self.c.store.query(filters)
+
+    def test_combined_filters_have_independent_matches_in_query_and_csv(self):
+        self.seed(2)
+        intel={'203.0.113.42':dict(hostname='edge.example',dnsStatus='resolved',bgpStatus='resolved',
+                                  asns=[dict(asn=64500,holder='Example')])}
+        for asn,query,expected in [('64501','edge.example',0),('64500','TCP',2),('64500','absent',0)]:
+            params=dict(asn=asn,q=query)
+            self.assertEqual(self.c.store.query(params,intel)['total'],expected)
+            rows=list(csv.DictReader(io.StringIO(b''.join(self.c.store.csv(params,intel)).decode())))
+            self.assertEqual(len(rows),expected)
+            if rows:
+                self.assertEqual(rows[0]['dstDnsStatus'],'resolved')
+                self.assertEqual(rows[0]['dstBgpStatus'],'resolved')
+
+    def test_destination_origin_matches_the_chart_not_reverse_traffic(self):
+        self.c.ingest(biflow(),PEER)
+        intel={'203.0.113.42':dict(asns=[dict(asn=64501),dict(asn=64500)])}
+        row=self.c.store.asn_ranking({},intel)[1]
+        self.assertEqual(row['name'],'AS64500 / AS64501')
+        result=self.c.store.query(dict(destinationOrigin=row['name']),intel)
+        self.assertEqual((result['total'],result['bytes']),(1,row['bytes']))
+        self.assertEqual(result['destinationOrigin'],row['name'])
+        self.assertEqual(self.c.store.query(dict(asn=64500),intel)['total'],2)
+
+    def test_counter_sums_cannot_discard_a_batch_or_break_reports(self):
+        large=(1<<63)-1
+        self.c.ingest_batch([(biflow(sequence=i,reverse_bytes=large,reverse_packets=large),PEER)
+                             for i in range(2)]+[(v5(),PEER)])
+        self.assertEqual(self.c.stats['storage_errors'],0)
+        self.assertEqual(self.c.snapshot()['totals']['flows'],5)
+        self.assertEqual(self.c.store.query({})['total'],5)
+        self.assertEqual(self.c.store.endpoints({})['total'],2)
+        self.assertGreater(self.c.store.endpoint('10.0.0.7',{})['endpoint']['receivedBytes'],large)
+        self.assertGreater(self.c.store.sankey({}, {})['paths'][0]['bytes'],large)
+        self.assertEqual(sum(b['flows'] for b in self.c.store.history()['buckets']),5)
+        rows=list(csv.DictReader(io.StringIO(b''.join(self.c.store.csv({})).decode())))
+        self.assertEqual(sorted(int(r['bytes']) for r in rows),[2000,2000,20000,large,large])
+
+    def test_snapshot_windows_are_adjacent_and_rankings_are_aligned(self):
+        self.seed(1)
+        with patch.object(self.c.store,'asn_ranking',wraps=self.c.store.asn_ranking) as ranking:
+            result=self.c.snapshot(params={'minutes':15,'compare':1})
+        self.assertEqual(result['end']-result['start'],900)
+        self.assertEqual(result['previous']['end'],result['start'])
+        self.assertEqual(ranking.call_args.args[0]['end'],result['end'])
+
+    def test_self_traffic_counts_one_direction_and_empty_counters_are_zero(self):
+        self.seed(1)
+        with self.c.db as db:db.execute('UPDATE flows SET dst=src')
+        endpoint=self.c.store.endpoints({})['endpoints'][0]
+        self.assertEqual((endpoint['directions'],endpoint['packets']),(1,25))
+        self.assertEqual((endpoint['sent'],endpoint['receivedBytes']),(20000,20000))
+        empty=self.c.store.endpoint('10.0.0.8',{})['endpoint']
+        self.assertEqual((empty['sent'],empty['receivedBytes']),(0,0))
 
     def test_stable_page_anchor_ignores_new_ingestion(self):
         self.seed(120)

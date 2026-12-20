@@ -100,6 +100,28 @@ class DecoderTests(unittest.TestCase):
             with self.assertRaises(DecodeError):
                 self.decoder.decode(message(sets=[payload]), self.peer)
 
+    def test_rejected_datagram_preserves_prior_template_and_uptime(self):
+        for version in (9,10):
+            self.decoder.decode(message(version),self.peer)
+            bad=message(version,[flow_set(0 if version==9 else 2,template(fields=[(8,4),(12,4),(1,6)])),
+                                 flow_set(4,b'')[:-1]],uptime=10)
+            with self.assertRaises(DecodeError):
+                self.decoder.decode(bad,self.peer)
+            records=self.decoder.decode(message(version,[flow_set(256,PAYLOAD)],seq=1),self.peer)
+            self.assertEqual(records[0]['bytes'],20000)
+        self.assertEqual(self.decoder.stats['exporter_restarts_or_reordering'],0)
+
+    def test_bad_address_family_and_unknown_fields(self):
+        wrong=template(fields=[(8,16),(12,4)])
+        self.decoder.decode(message(10),self.peer)
+        with self.assertRaises(DecodeError):
+            self.decoder.decode(message(10,[flow_set(2,wrong)]),self.peer)
+        rows=self.decoder.decode(message(10,[flow_set(256,PAYLOAD)],seq=1),self.peer)
+        self.assertEqual(rows[0]['bytes'],20000)
+        extra=template(fields=FIELDS+[(82,40)])
+        rows=self.decoder.decode(message(10,[flow_set(2,extra),flow_set(256,PAYLOAD+bytes(40))]),self.peer)
+        self.assertEqual(rows[0]['bytes'],20000)
+
     def test_ipfix_ipv6_enterprise_and_variable_length(self):
         fields = [(27, 16), (28, 16), (1, 8), (0x8001, 65535)]
         tpl = template(fields=fields) + struct.pack('!I', 32473)
@@ -119,6 +141,20 @@ class DecoderTests(unittest.TestCase):
 
 
 class CollectorTests(unittest.TestCase):
+    def test_unrepresentable_field_does_not_stop_other_datagrams(self):
+        peer=('127.0.0.1',9999)
+        with tempfile.TemporaryDirectory() as folder:
+            c=Collector(peer[0],str(Path(folder)/'test.db'),'10.0.0.0/8')
+            try:
+                bad=message(10,[flow_set(2,template(fields=FIELDS+[(16,8)])),
+                                flow_set(256,PAYLOAD+bytes([255])*8)])
+                c.ingest_batch([(bad,peer),(v5(),peer)])
+                c.ingest(v5(sequence=1),peer)
+                self.assertEqual(c.stats['malformed_datagrams'],1)
+                self.assertEqual(c.store.query({})['total'],2)
+            finally:
+                c.db.close()
+
     def test_single_exporter_storage_and_aggregation(self):
         with tempfile.TemporaryDirectory() as folder:
             c = Collector('127.0.0.1', str(Path(folder) / 'test.db'), '10.0.0.0/8')

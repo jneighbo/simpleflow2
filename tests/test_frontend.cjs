@@ -5,7 +5,48 @@ const code = fs.readFileSync('dist/app.js', 'utf8').split("document.addEventList
 let output;
 const context = vm.createContext({Intl, Date, URL:{createObjectURL:blob=>{output=blob;return 'blob:test';},revokeObjectURL(){}},Blob,clearTimeout(){},setTimeout(){},document:{createElement(){return {click(){}};},getElementById(){return {textContent:'',classList:{add(){},remove(){}}};}}});
 vm.runInContext(fs.readFileSync('dist/workspace.js','utf8'), context);
+vm.runInContext(fs.readFileSync('dist/sankey.js','utf8'), context);
 vm.runInContext(code, context);
+const themeSource=fs.readFileSync('dist/theme.js','utf8');
+const dataset={}, listeners={};
+let savedTheme='ocean',browserColor;
+const system={matches:false,addEventListener(type,callback){listeners[type]=callback;}};
+context.window={matchMedia:()=>system,addEventListener(type,callback){listeners[type]=callback;}};
+context.document.documentElement={dataset};
+context.document.querySelector=()=>({setAttribute(key,value){browserColor=value;}});
+context.localStorage={getItem:()=>savedTheme,setItem(key,value){savedTheme=value;}};
+vm.runInContext(themeSource,context);
+assert.equal(dataset.theme,'ocean');
+assert.equal(browserColor,'#f3f6fb');
+assert(vm.runInContext('themeSelector()',context).includes('value="ocean" selected>Ocean'));
+context.window.SimpleFlowTheme.setPreference('midnight');
+assert.equal(savedTheme,'midnight');
+assert.equal(browserColor,'#111322');
+listeners.storage({key:'simpleflow-theme',newValue:'system'});
+assert.equal(dataset.theme,'light');
+system.matches=true;
+listeners.change();
+assert.equal(dataset.theme,'dark');
+assert.equal(dataset.themePreference,'system');
+context.window.SimpleFlowTheme.setPreference('invalid');
+assert.equal(dataset.theme,'light');
+const overviewHeader=vm.runInContext('state.data=demoData(60);pageHeading()+comparisonPanel()',context);
+assert(!overviewHeader.includes('Your network, in focus'));
+assert(!overviewHeader.includes('A clear view of what'));
+assert.equal(overviewHeader.match(/id="time-range"/g).length,1);
+assert(overviewHeader.includes('data-action="pause"')&&overviewHeader.includes('data-action="export"'));
+function trafficAxis(){
+ const chart=vm.runInContext('trafficChart()',context);
+ return Array.from(chart.matchAll(/<line class="chart-grid"[^>]*\/><text [^>]*>([^<]+)<\/text>/g),m=>m[1]);
+}
+vm.runInContext('state.data={minutes:1,totals:{flows:1},series:[{time:0,ingress:1234567,egress:0,internal:0,flows:1}]}',context);
+assert.deepEqual(trafficAxis(),['0.0 Mbps','0.4 Mbps','0.8 Mbps','1.1 Mbps','1.5 Mbps']);
+assert(vm.runInContext('chartTooltip(state.data.series[0])',context).includes('9.259 MB'));
+vm.runInContext('state.data.series[0].ingress=0',context);
+assert.deepEqual(trafficAxis(),['0.0 Mbps','0.1 Mbps','0.2 Mbps','0.3 Mbps','0.4 Mbps']);
+vm.runInContext("state.chart='flows'",context);
+assert.deepEqual(trafficAxis(),['0.0','0.3','0.6','0.9','1.2']);
+vm.runInContext("state.chart='bandwidth'",context);
 vm.runInContext(`state.data={flows:[{id:1,src:'8.8.8.8',dst:'10.0.0.1',srcPort:443,dstPort:12345,bytes:12}],enrichment:{'8.8.8.8':{hostname:'=unsafe.example',asns:[{asn:15169,holder:'<img src=x onerror=evil()>'}],prefix:'8.8.8.0/24',dnsStatus:'resolved',bgpStatus:'resolved'}}};state.view='flows';`, context);
 const html = vm.runInContext("endpointCell('8.8.8.8',443)", context);
 assert(!html.includes('<img'));
@@ -40,12 +81,22 @@ vm.runInContext("state.search='';downloadDemoCSV()", context);
  const compact=vm.runInContext('state.sidebarCollapsed=true;sidebar()',context);
  assert(compact.includes('class="sidebar collapsed"')&&compact.includes('aria-expanded="false"'));
  assert(compact.includes('aria-label="Expand sidebar"'));
- for(const label of ['Overview','Flow explorer','Endpoints','History','Interfaces','Exporter','Diagnostics','Collector guide']){
+ for(const label of ['Overview','Sankey','Flow explorer','Endpoints','History','Interfaces','Exporter','Diagnostics','Collector guide']){
   assert(compact.includes(`aria-label="${label}" title="${label}"`));
  }
  assert(compact.includes('data-nav="flows" aria-label="Flow explorer" title="Flow explorer" aria-current="page"'));
  const mobile=vm.runInContext('state.mobile=true;sidebar()',context);
  assert(mobile.includes('class="sidebar open"'));
+ const sprite=fs.readFileSync('dist/sidebar-icons.svg','utf8');
+ const symbols=new Set(Array.from(sprite.matchAll(/<symbol id="([^"]+)"/g),m=>m[1]));
+ for(const markup of [expanded,compact,mobile]){
+  const refs=Array.from(markup.matchAll(/<use href="sidebar-icons\.svg#([^"]+)"/g),m=>m[1]);
+  assert.equal(refs.length,11);
+  assert.equal(new Set(refs).size,refs.length);
+  for(const id of refs)assert(symbols.has(id),'Missing sidebar symbol '+id);
+  assert(refs.includes(markup===compact?'expand':'collapse'));
+ }
+ assert(symbols.has('menu'));
  vm.runInContext('state.mobile=false;state.sidebarCollapsed=false;',context);
  const asn=vm.runInContext(`state.data.destinationAsns=[{name:'Unknown / local',bytes:50},{name:'AS64500',holder:'Example network',bytes:10}];asnPanel()`,context);
  assert(!asn.includes('Unknown / local'));
@@ -65,5 +116,207 @@ vm.runInContext("state.search='';downloadDemoCSV()", context);
  assert(vm.runInContext('filteredFlows().filter(demoMatch).length',context)>0);
  vm.runInContext('state.port="65535"',context);
  assert.equal(vm.runInContext('filteredFlows().filter(demoMatch).length',context),0);
- console.log('Frontend checks passed: escaping, endpoint search, CSV, sidebar, AS ranking, device usage, and demo data.');
+ const sum=rows=>rows.reduce((v,r)=>v+r.bytes,0);
+ for(const direction of ['all','Ingress','Egress']){
+  const data=context.demoSankey(demo,direction);
+  const layout=context.sankeyLayout(data.paths,direction);
+  assert.equal(layout.total,sum(demo.flows.filter(f=>direction==='all'||f.direction===direction)));
+  assert.equal(layout.columns[0][0].key,direction==='Ingress'?'network':'device');
+  for(const nodes of layout.columns){
+   assert.equal(sum(nodes),layout.total);
+   assert(nodes.length<=6);
+  }
+  for(const links of layout.links){
+   assert.equal(sum(links),layout.total);
+   for(const link of links)assert(link.thickness>0&&Number.isFinite(link.y1+link.y2));
+  }
+  const diagram=context.sankeyDiagram(data,layout,null);
+  assert.equal(diagram.match(/class="sankey-links"/g).length,2);
+  assert(!diagram.includes('NaN'));
+  const service=layout.columns[1][1];
+  const filtered=context.selectedSankeyPaths(data,service);
+  const detail=context.sankeyLayout(filtered,direction,data.paths);
+  assert.equal(detail.columns[1][0].color,service.color);
+  assert.equal(detail.total,service.bytes);
+ }
+ const selected=vm.runInContext(`
+  state.sankey={deviceNames:{one:'=untrusted'},networkNames:{AS1:'<img src=x>'},paths:[
+   {device:'one',service:'HTTPS',network:'AS1',bytes:234},
+   {device:'two',service:'HTTPS',network:'AS2',bytes:123}
+  ]};
+  state.sankeyFocus={key:'device',value:'one'};
+  state.sankeyTable=true;
+  downloadSankeyCSV();
+  sankeyView()`,context);
+ assert(!selected.includes('<img')&&selected.includes('&lt;img'));
+ assert(!selected.includes('AS2')&&selected.includes('Hide paths (1)'));
+ const pathsCSV=await output.text();
+ assert(pathsCSV.includes('"\'=untrusted"')&&pathsCSV.includes('"234"')&&!pathsCSV.includes('AS2'));
+ assert(vm.runInContext('state.sankey.paths=[];sankeyView()',context).includes('No internet traffic'));
+ context.URLSearchParams=URLSearchParams;
+ context.location={hash:'#sankey?minutes=15&sankeyDirection=Ingress'};
+ context.history={replaceState(_,__,route){context.location.hash=route;}};
+ vm.runInContext('readRoute();updateRoute()',context);
+ assert.equal(context.location.hash,'#sankey?minutes=15&sankeyDirection=Ingress');
+ context.location.hash='#sankey?start=110&end=160';
+ assert(vm.runInContext('readRoute();pageHeading()',context).includes('Selected interval'));
+ assert.equal(vm.runInContext('state.sankeyDirection',context),'all');
+ await investigationChecks();
+ await startupChecks();
+ console.log('Frontend checks passed: themes, Overview, escaping, sidebar, AS ranking, device usage, Sankey, demo, scoped exports, filters, and refresh handling.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+async function investigationChecks(){
+ const run=source=>vm.runInContext(source,context);
+ const state=run('state');
+ const sample=context.demoData(60);
+ state.data={...sample,interfaces:[{id:2,name:'ifIndex 2',ingress:2000,egress:2000,observedBps:2000,flows:5}],
+  exporter:{...sample.exporter,status:'degraded',udpHost:'127.0.0.1'}};
+ state.demo=false;
+ assert(context.interfaceView().includes('class="speed">2.00 <span>Kbps</span>'));
+ assert(context.statusStrip().includes('Collector warning'));
+ assert(context.exporterView().includes('127.0.0.1:2055'));
+ assert.equal(context.demoSankey(sample,'all',0,1).paths.length,0);
+ const start=sample.series[0].time/1000,end=sample.series[24].time/1000;
+ const slice=context.demoData(60,start,end);
+ assert(slice.flows.length>0&&slice.flows.length<sample.flows.length);
+ assert(slice.flows.every(r=>start<=r.received&&r.received<end));
+ assert.equal(slice.totals.bytes,slice.flows.reduce((n,r)=>n+r.bytes,0));
+ assert.equal(slice.totals.flows,slice.series.reduce((n,r)=>n+r.flows,0));
+ assert.equal(slice.minutes,30);
+
+ const peer='203.0.113.42',local='10.0.0.1';
+ const rows=[
+  {id:1,src:local,dst:peer,bytes:15},
+  {id:2,src:'10.0.0.12',dst:peer,bytes:60},
+  {id:3,src:peer,dst:local,bytes:800},
+ ];
+ state.data={...sample,flows:rows,enrichment:{[peer]:{asns:[{asn:64501},{asn:64500}]}}};
+ state.demo=true;
+ context.location.hash='#flows?flowEndpoint=10.0.0.1&destinationOrigin=AS64500+%2F+AS64501&search=all';
+ run('readRoute();updateRoute()');
+ assert(context.location.hash.includes('search=all'));
+ assert.equal(context.flowParams().endpoint,local);
+ assert.equal(context.flowParams().destinationOrigin,'AS64500 / AS64501');
+ assert.equal(context.flowParams().end,sample.end);
+ assert(context.flowContext().includes('Endpoint '+local));
+ assert(context.flowContext().includes('Destination AS64500 / AS64501'));
+ state.search='';
+ await context.loadInvestigation();
+ assert.deepEqual(Array.from(state.flowResult.flows,r=>r.id),[1]);
+ await context.exportAllFlows();
+ assert.equal((await output.text()).split('\r\n').length,2);
+ state.destinationOrigin='';
+ await context.loadInvestigation();
+ assert.equal(state.flowResult.total,2);
+ assert.equal(state.flowResult.bytes,815);
+ context.location.hash='#flows';
+ run('readRoute()');
+ assert.equal(context.flowContext(),'');
+ assert.equal(context.flowParams().endpoint,'');
+ context.restoreInvestigation({minutes:'bad',sort:'bad',start:47,end:22,view:'endpoint',demo:false});
+ assert.equal(state.minutes,60);
+ assert.equal(state.sort,'bytes');
+ assert.equal(state.start,null);
+ assert.equal(state.demo,true);
+ assert.equal(state.view,'flows');
+
+ state.view='conversation';
+ state.conversation={records:[rows[0],rows[2]]};
+ await context.exportAllFlows();
+ const csv=await output.text();
+ assert.equal(csv.split('\r\n').length,3);
+ assert(!csv.includes('10.0.0.12'));
+ assert(csv.includes('srcDnsStatus')&&csv.includes('dstBgpStatus'));
+ // The other direction must change the open drawer, including when these
+ // records are outside the latest 50 shown in Overview.
+ const forward=sample.flows.find(r=>r.biflowLeg==='forward');
+ const reverse=sample.flows.find(r=>r.flowRecordId===forward.flowRecordId&&r.id!==forward.id);
+ state.conversation={records:[forward,reverse]};
+ const overlay={querySelector(){return null;}};
+ const priorGet=context.document.getElementById;
+ context.document.getElementById=id=>id==='overlay'?overlay:priorGet(id);
+ context.document.body={style:{}};
+ let focused=false;
+ context.document.activeElement={focus(){focused=true;}};
+ context.inspectFlow(forward.id);
+ assert(overlay.innerHTML.includes('data-record-details="'+reverse.id+'"'));
+ assert(!overlay.innerHTML.includes('data-flow='));
+ overlay.firstChild={};
+ context.document.activeElement=null;
+ context.inspectFlow(reverse.id);
+ assert(overlay.innerHTML.includes('FLOW RECORD / '+reverse.id));
+ assert(overlay.innerHTML.includes('data-record-details="'+forward.id+'"'));
+ context.closeOverlay();
+ assert(focused);
+ context.document.getElementById=priorGet;
+ state.view='history';
+ state.history={buckets:[{time:3600,observed:false,bytes:0,packets:0,flows:0}]};
+ await context.exportAllFlows();
+ const history=await output.text();
+ assert(history.startsWith('time,observed,bytes,packets,flows\r\n'));
+ assert(history.includes('"false"')&&!history.includes(peer));
+
+ context.AbortSignal=AbortSignal;
+ context.render=()=>{};
+ context.document.querySelector=()=>null;
+ context.location.hostname='dashboard.example';
+ state.view='overview';
+ state.demo=false;
+ state.data=null;
+ context.fetch=async()=>Response.json({error:'Temporary database error'},{status:503});
+ await context.loadData(true);
+ assert.equal(state.connection,'disconnected');
+ assert.equal(state.demo,false);
+ assert.equal(state.data.totals.flows,0);
+ context.fetch=async()=>Response.json({flows:[],total:10});
+ await assert.rejects(context.api('flows',{destinationOrigin:'AS64500'}),/Restart SimpleFlow/);
+ let release;
+ context.fetch=()=>new Promise(resolve=>{release=resolve;});
+ const old=context.loadData();
+ assert.notEqual(run('pendingRequest'),null);
+ context.fetch=async()=>Response.json({...sample,mode:'live'});
+ await context.loadData();
+ release(Response.json({mode:'demo'}));
+ await old;
+ assert.equal(state.demo,false);
+ assert.equal(state.data.mode,'live');
+ assert.equal(state.connection,'connected');
+ assert.equal(run('pendingRequest'),null);
+ context.fetch=async()=>new Response('Missing',{status:404});
+ await context.loadData();
+ assert.equal(state.connection,'disconnected');
+ assert.equal(state.data.mode,'live');
+ await context.loadData(true);
+ assert.equal(state.demo,true);
+ assert.equal(state.data.mode,'demo');
+}
+
+async function startupChecks(){
+ const scripts=['theme','text-size','workspace','sankey','app'].map(name=>new vm.Script(
+  fs.readFileSync('dist/'+name+'.js','utf8'),{filename:name+'.js'}));
+ const routes=['overview','flows','endpoint?endpoint=10.10.0.24','conversation?id=1','sankey',
+               'history','endpoints','exporter','interfaces','diagnostics'];
+ for(const simulated of [true,false]){
+  for(const route of routes){
+   const app={},element={setAttribute(){},style:{setProperty(){}}};
+   const document={
+    addEventListener(){},documentElement:{dataset:{},style:element.style},
+    getElementById:id=>id==='app'?app:element,
+    querySelector:q=>['.sidebar','meta[name="theme-color"]'].includes(q)?element:null,
+   };
+   const location={hash:'#'+route,search:simulated?'?demo=1':'',hostname:'127.0.0.1'};
+   let requests=0;
+   const page=vm.createContext({
+    Event,document,location,URLSearchParams,URL,AbortSignal,
+    window:{document,dispatchEvent(){},addEventListener(){},matchMedia:()=>({matches:false,addEventListener(){}})},
+    localStorage:{getItem(){return null;}},history:{replaceState(a,b,hash){location.hash=hash;}},
+    setInterval(){},clearTimeout(){},fetch(){requests++;throw new Error('Connection failed');},
+   });
+   for(const script of scripts)await script.runInContext(page);
+   assert.equal(requests,simulated?0:1,route);
+   assert(app.innerHTML.includes(simulated?'Demo data':'Disconnected'),route);
+   assert.doesNotMatch(app.innerHTML,/NaN|undefined|Infinity/,route);
+  }
+ }
+}

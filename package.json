@@ -6,6 +6,6 @@
   "scripts": {
     "start": "python3 collector.py",
     "demo": "python3 collector.py --demo",
-    "check": "node --check dist/app.js && node --check dist/workspace.js && python3 -m unittest discover -s tests -v"
+    "check": "node --check dist/app.js && node --check dist/workspace.js && node --check dist/sankey.js && node tests/test_frontend.cjs && python3 -m unittest discover -s tests -v"
   }
 }

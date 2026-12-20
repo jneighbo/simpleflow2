@@ -1,0 +1,63 @@
+/* The two SVGs stretch horizontally. HTML labels stay at the user's text size. */
+.sankey-panel{
+ container-type:inline-size;
+ --sankey-1:var(--down);--sankey-2:var(--up);--sankey-3:var(--internal);
+ --sankey-4:#b28bca;--sankey-5:#cd866b;
+}
+.sankey-panel .panel-head{align-items:center;gap:14px;padding-bottom:18px}
+.sankey-total{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sankey-total h2{font:500 1.125rem var(--mono);letter-spacing:-.04em}
+.sankey-total>span{color:var(--muted);font-size:.75rem}
+.sankey-panel .segmented{flex-wrap:wrap;max-width:100%}
+.sankey-panel .segmented button{font-size:.6875rem;padding:.45em .85em}
+.sankey-hint{display:none;margin:0 16px .75rem;color:var(--muted);font-size:.6875rem}
+@container (max-width:42.5rem){.sankey-hint{display:block}}
+.sankey-scroll{overflow-x:auto;padding:0 20px 14px}
+.sankey-scroll:focus-visible{outline:2px solid var(--green);outline-offset:-3px}
+.sankey-grid{
+ display:grid;min-width:40rem;grid-template-columns:max(9.75rem,20%) 1fr max(8.25rem,16%) 1fr max(9.75rem,20%);
+ grid-template-rows:auto var(--plot-height);row-gap:.55rem
+}
+.sankey-grid h3{
+ margin:0;padding:.65rem .85rem;color:var(--muted);font-size:.625rem;
+ font-weight:600;text-transform:uppercase;letter-spacing:.08em;background:var(--surface-soft,var(--bg))
+}
+.sankey-grid h3:first-child{grid-column:1/3;border-radius:6px 0 0 6px}
+.sankey-grid h3:nth-child(2){text-align:center}
+.sankey-grid h3:nth-child(3){grid-column:4/6;text-align:right;border-radius:0 6px 6px 0}
+.sankey-links{height:100%;width:100%;min-width:0}
+.sankey-links path{fill-opacity:.52;transition:fill-opacity .12s}
+.sankey-links path:hover{fill-opacity:.94}
+.sankey-column{position:relative;min-width:0}
+.sankey-node{position:absolute;inset-inline:0;min-height:1px}
+.sankey-node::before,.sankey-node::after{
+ content:"";position:absolute;inset-block:0;width:6px;background:var(--node-color)
+}
+.sankey-node::before{left:0;border-radius:0 3px 3px 0}
+.sankey-node::after{right:0;border-radius:3px 0 0 3px}
+.sankey-column:first-of-type .sankey-node::before,.sankey-column:last-of-type .sankey-node::after{display:none}
+.sankey-node button{
+ position:absolute;top:50%;transform:translateY(-50%);inset-inline:9px;
+ padding:.0625rem .25rem;background:transparent;border-radius:5px;text-align:center
+}
+.sankey-column:first-of-type button{left:0;text-align:right}
+.sankey-column:last-of-type button{right:0;text-align:left}
+.sankey-node button:is(:hover,:focus-visible,[aria-pressed="true"]){background:var(--surface-hover,var(--mint));color:var(--green)}
+.sankey-node strong,.sankey-node span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sankey-node strong{font-size:.75rem;font-weight:600;line-height:1.2}
+.sankey-node span{margin-top:.1rem;color:var(--muted);font:.625rem/1.15 var(--mono)}
+.sankey-node .sankey-id{margin-top:0}
+.sankey-panel .table-foot{gap:.7rem;font-size:.625rem}
+.sankey-panel .table-foot span{flex:1 1 22rem}
+.sankey-panel .table-foot .panel-link[aria-expanded="true"] svg{transform:rotate(180deg)}
+.sankey-table{max-height:24rem}
+.sankey-table th{position:sticky;top:0;background:var(--surface-soft,var(--bg))}
+.sankey-table small{display:block;color:var(--muted);font-family:var(--mono);margin-top:3px}
+@media(max-width:650px){
+ .sankey-scroll{padding-inline:12px}
+ .sankey-panel .segmented button{padding:.5em .6em}
+}
+@media(forced-colors:active){
+ .sankey-links path{fill:CanvasText;stroke:Canvas;stroke-width:.4}
+ .sankey-node button[aria-pressed="true"]{outline:2px solid Highlight}
+}

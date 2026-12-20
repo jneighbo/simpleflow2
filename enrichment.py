@@ -52,21 +52,50 @@ class Enricher:
                         thread.start()
                         self.workers.append(thread)
 
+    @staticmethod
+    def _cache_value(kind, raw):
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(value,dict) or (kind != 'holder' and not isinstance(value.get('status'),str)):
+            return None
+        # Ignore broken entries here so one bad cached result cannot break
+        # every search, chart, and CSV that reads the cache.
+        if any(value.get(k) is not None and not isinstance(value[k],str)
+               for k in ('hostname','prefix','holder','source','error')):
+            return None
+        if kind == 'bgp':
+            origins=value.get('asns',[])
+            if not isinstance(origins,list):
+                return None
+            for origin in origins:
+                if not isinstance(origin,dict) or type(origin.get('asn')) is not int:
+                    return None
+                if not 1 <= origin['asn'] <= 0xFFFFFFFF:
+                    return None
+                if origin.get('holder') is not None and not isinstance(origin['holder'],str):
+                    return None
+        elif 'asns' in value:
+            return None
+        return value
+
     def _cached(self, kind, key):
         with self.lock:
             row = self.db.execute("SELECT value,expires,updated FROM cache WHERE kind=? AND key=?", (kind, key)).fetchone()
         if row:
-            return json.loads(row[0]), row[1], row[2]
+            value = self._cache_value(kind,row[0])
+            if value is not None:
+                return value, row[1], row[2]
         return None
 
     def _save(self, kind, key, value, ttl):
         now = time.time()
-        with self.lock:
+        with self.lock, self.db:
             self.db.execute("INSERT OR REPLACE INTO cache VALUES (?,?,?,?,?)", (kind, key, json.dumps(value), now+ttl, now))
             if self.completed % 100 == 0:
                 self.db.execute("DELETE FROM cache WHERE expires < ?", (now - 86400,))
                 self.db.execute("DELETE FROM cache WHERE rowid IN (SELECT rowid FROM cache ORDER BY updated DESC LIMIT -1 OFFSET 20000)")
-            self.db.commit()
 
     def _schedule(self, kind, address):
         with self.lock:
@@ -157,10 +186,16 @@ class Enricher:
         except Exception as exc:
             # Enrichment failures must not terminate a worker or affect receipt.
             error = f"{type(exc).__name__}: {str(exc)[:180]}"
-            previous = self._cached(kind, address)
-            value = dict(previous[0]) if previous else {}
-            value.update(status="error", error=error)
-            self._save(kind, address, value, 120)
+            # The failure itself may have come from the cache. A second write
+            # to a full or locked database must not take down this worker.
+            if not isinstance(exc, sqlite3.Error):
+                try:
+                    previous = self._cached(kind, address)
+                    value = dict(previous[0]) if previous else {}
+                    value.update(status="error", error=error)
+                    self._save(kind, address, value, 120)
+                except sqlite3.Error as cache_error:
+                    error = f"{error} (cache error: {str(cache_error)[:100]})"
             with self.lock:
                 self.errors += 1
                 self.last_error = error
@@ -199,11 +234,17 @@ class Enricher:
 
     def cached_entries(self):
         """Read existing names/origins without triggering network requests."""
+        if not self.rdns and not self.asn:
+            return {}
         with self.lock:
             rows=self.db.execute("SELECT kind,key,value,updated,expires FROM cache WHERE kind IN ('dns','bgp')").fetchall()
         result={}
         for kind,address,raw,updated,expires in rows:
-            value=json.loads(raw)
+            if (kind=='dns' and not self.rdns) or (kind=='bgp' and not self.asn):
+                continue
+            value=self._cache_value(kind,raw)
+            if value is None:
+                continue
             entry=result.setdefault(address,{})
             entry.update({k:v for k,v in value.items() if k not in ('status','error')})
             entry['dnsStatus' if kind=='dns' else 'bgpStatus']=value.get('status')
@@ -221,8 +262,9 @@ class Enricher:
         self.stop.set()
         # Native DNS follows OS resolver timeouts. Do not block shutdown on it.
         # Keep the connection alive if a worker is still returning from I/O.
+        deadline = time.monotonic() + .6
         for worker in self.workers:
-            worker.join(timeout=.1)
+            worker.join(timeout=max(0,deadline-time.monotonic()))
         if not any(worker.is_alive() for worker in self.workers):
             self.db.close()
             self.closed = True

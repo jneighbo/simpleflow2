@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- IBM Carbon icons, @carbon/icons 11.91.0. Copyright 2015 IBM Corp.
+       Apache License 2.0, see carbon-LICENSE.txt in this directory.
+       SimpleFlow groups the original SVG shapes into named symbols.
+       Source https://github.com/carbon-design-system/carbon/tree/main/packages/icons -->
+  <symbol id="overview" data-carbon="dashboard" viewBox="0 0 32 32">
+    <path d="M24 21H26V26H24z"/>
+    <path d="M20 16H22V26H20z"/>
+    <path d="M11,26a5.0059,5.0059,0,0,1-5-5H8a3,3,0,1,0,3-3V16a5,5,0,0,1,0,10Z"/>
+    <path d="M28,2H4A2.002,2.002,0,0,0,2,4V28a2.0023,2.0023,0,0,0,2,2H28a2.0027,2.0027,0,0,0,2-2V4A2.0023,2.0023,0,0,0,28,2Zm0,9H14V4H28ZM12,4v7H4V4ZM4,28V13H28.0007l.0013,15Z"/>
+  </symbol>
+  <symbol id="sankey" data-carbon="sankey-diagram--alt" viewBox="0 0 32 32">
+    <path d="M30,2H2V16H8.1113a7.0359,7.0359,0,0,1,3.13.7393L15.7637,19l-4.522,2.2607A7.0359,7.0359,0,0,1,8.1113,22H2v8H9.2231a9.0446,9.0446,0,0,0,4.0249-.95L21.87,24.7393A7.0359,7.0359,0,0,1,25,24h5V14H25a7.0359,7.0359,0,0,1-3.13-.7393L15.3481,10H30ZM8,4H24V8H8ZM4,4H6V14H4ZM4,24H6v4H4Zm16.9751-1.05-8.6216,4.3105A7.0359,7.0359,0,0,1,9.2231,28H8V24h.1113a9.0446,9.0446,0,0,0,4.0249-.95L18,20.1182l1.8638.9316a9.0446,9.0446,0,0,0,4.0249.95H24v.0586A9.0515,9.0515,0,0,0,20.9751,22.95ZM28,22H26V16h2ZM12.3535,10.7393l8.6216,4.31A9.0515,9.0515,0,0,0,24,15.9414V20h-.1113a7.0359,7.0359,0,0,1-3.13-.7393l-8.6221-4.31A9.0446,9.0446,0,0,0,8.1113,14H8V10H9.2231A7.0359,7.0359,0,0,1,12.3535,10.7393ZM28,8H26V4h2Z"/>
+  </symbol>
+  <symbol id="flows" data-carbon="search--locate" viewBox="0 0 32 32">
+    <path d="M30,28.5859l-4.6885-4.6884a8.028,8.028,0,1,0-1.414,1.414L28.5859,30ZM19,25a6,6,0,1,1,6-6A6.0066,6.0066,0,0,1,19,25Z"/>
+    <path d="M2 12H10V14H2z"/>
+    <path d="M2 2H18V4H2z"/>
+    <path d="M2 7H18V9H2z"/>
+  </symbol>
+  <symbol id="endpoints" data-carbon="devices" viewBox="0 0 32 32">
+    <path d="M10,30H4a2,2,0,0,1-2-2V16a2,2,0,0,1,2-2h6a2,2,0,0,1,2,2V28A2,2,0,0,1,10,30ZM4,16V28h6V16Z"/>
+    <path d="M28,4H6A2,2,0,0,0,4,6v6H6V6H28V20H14v2h2v4H14v2h9V26H18V22H28a2,2,0,0,0,2-2V6A2,2,0,0,0,28,4Z"/>
+  </symbol>
+  <symbol id="history" data-carbon="time-plot" viewBox="0 0 32 32">
+    <path d="M23.586 13 21 10.414 21 6 23 6 23 9.586 25 11.586 23.586 13z"/>
+    <path d="M22,18a8,8,0,1,1,8-8A8.0092,8.0092,0,0,1,22,18ZM22,4a6,6,0,1,0,6,6A6.0066,6.0066,0,0,0,22,4Z"/>
+    <path d="M8.63,18l7,6H30V22H16.37l-7-6H4V2H2V28a2.0025,2.0025,0,0,0,2,2H30V28H4V18Z"/>
+  </symbol>
+  <symbol id="interfaces" data-carbon="switch-layer-2" viewBox="0 0 32 32">
+    <path d="M16 26 16 24 5.83 24 8.41 21.41 7 20 2 25 7 30 8.41 28.59 5.83 26 16 26z"/>
+    <path d="M16 14 16 12 5.83 12 8.41 9.41 7 8 2 13 7 18 8.41 16.59 5.83 14 16 14z"/>
+    <path d="M16 6 16 8 26.17 8 23.59 10.59 25 12 30 7 25 2 23.59 3.41 26.17 6 16 6z"/>
+    <path d="M16 18 16 20 26.17 20 23.59 22.59 25 24 30 19 25 14 23.59 15.41 26.17 18 16 18z"/>
+  </symbol>
+  <symbol id="exporter" data-carbon="connection--send" viewBox="0 0 32 32">
+    <path d="M8 8H10V12H8z"/>
+    <path d="M8 14H10V18H8z"/>
+    <path d="M14 8H16V12H14z"/>
+    <path d="M14 14H16V18H14z"/>
+    <path d="M8 20H10V24H8z"/>
+    <path d="M14 20H16V24H14z"/>
+    <path d="M18 14 26.17 14 23.59 16.59 25 18 30 13 25 8 23.59 9.41 26.17 12 18 12 18 14z"/>
+    <path d="M28,20v8H22V20H20v8H4V4H20V6h2V4a2,2,0,0,0-2-2H4A2,2,0,0,0,2,4V30H30V20Z"/>
+  </symbol>
+  <symbol id="diagnostics" data-carbon="cloud--monitoring" viewBox="0 0 32 32">
+    <path d="M28,16v6H4V6h7V4H4A2,2,0,0,0,2,6V22a2,2,0,0,0,2,2h8v4H8v2H24V28H20V24h8a2,2,0,0,0,2-2V16ZM18,28H14V24h4Z"/>
+    <path d="M18,18h-.01a1,1,0,0,1-.9511-.7253L15.2456,11H11V9h5a1,1,0,0,1,.9615.7252l1.0742,3.7589,3.0088-9.7783A1.0142,1.0142,0,0,1,22,3a.98.98,0,0,1,.9487.6838L24.7207,9H30v2H24a1,1,0,0,1-.9487-.6838l-1.0132-3.04L18.9556,17.2942A1,1,0,0,1,18,18Z"/>
+  </symbol>
+  <symbol id="guide" data-carbon="book" viewBox="0 0 32 32">
+    <path d="M19 10H26V12H19z"/>
+    <path d="M19 15H26V17H19z"/>
+    <path d="M19 20H26V22H19z"/>
+    <path d="M6 10H13V12H6z"/>
+    <path d="M6 15H13V17H6z"/>
+    <path d="M6 20H13V22H6z"/>
+    <path d="M28,5H4A2.002,2.002,0,0,0,2,7V25a2.002,2.002,0,0,0,2,2H28a2.002,2.002,0,0,0,2-2V7A2.002,2.002,0,0,0,28,5ZM4,7H15V25H4ZM17,25V7H28V25Z"/>
+  </symbol>
+  <symbol id="workspace" data-carbon="network--4" viewBox="0 0 32 32">
+    <circle cx="21" cy="26" r="2"/>
+    <circle cx="21" cy="6" r="2"/>
+    <circle cx="4" cy="16" r="2"/>
+    <path d="M28,12a3.9962,3.9962,0,0,0-3.8579,3H19.8579a3.9655,3.9655,0,0,0-5.4914-2.6426L11.19,8.3872A3.9626,3.9626,0,0,0,12,6a4,4,0,1,0-4,4,3.96,3.96,0,0,0,1.6338-.3574l3.176,3.97a3.9239,3.9239,0,0,0,0,4.7744l-3.1758,3.97A3.96,3.96,0,0,0,8,22a4,4,0,1,0,4,4,3.9624,3.9624,0,0,0-.81-2.3872l3.1758-3.97A3.9658,3.9658,0,0,0,19.8579,17h4.2842A3.9934,3.9934,0,1,0,28,12ZM6,6A2,2,0,1,1,8,8,2.0023,2.0023,0,0,1,6,6ZM8,28a2,2,0,1,1,2-2A2.0023,2.0023,0,0,1,8,28Zm8-10a2,2,0,1,1,2-2A2.0023,2.0023,0,0,1,16,18Zm12,0a2,2,0,1,1,2-2A2.0023,2.0023,0,0,1,28,18Z"/>
+  </symbol>
+  <symbol id="collapse" data-carbon="side-panel--close" viewBox="0 0 32 32">
+    <path d="M28,4H4C2.9,4,2,4.9,2,6v20c0,1.1,0.9,2,2,2h24c1.1,0,2-0.9,2-2V6C30,4.9,29.1,4,28,4z M10,26H4V6h6V26z M28,15H17.8 l3.6-3.6L20,10l-6,6l6,6l1.4-1.4L17.8,17H28v9H12V6h16V15z"/>
+  </symbol>
+  <symbol id="expand" data-carbon="side-panel--open" viewBox="0 0 32 32">
+    <path d="M28,4H4C2.9,4,2,4.9,2,6v20c0,1.1,0.9,2,2,2h24c1.1,0,2-0.9,2-2V6C30,4.9,29.1,4,28,4z M10,26H4V6h6V26z M28,26H12v-9h10.2 l-3.6,3.6L20,22l6-6l-6-6l-1.4,1.4l3.6,3.6H12V6h16V26z"/>
+  </symbol>
+  <symbol id="menu" data-carbon="menu" viewBox="0 0 32 32">
+    <path d="M4 6H28V8H4z"/>
+    <path d="M4 24H28V26H4z"/>
+    <path d="M4 12H28V14H4z"/>
+    <path d="M4 18H28V20H4z"/>
+  </symbol>
+</svg>

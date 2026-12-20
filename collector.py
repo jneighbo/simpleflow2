@@ -27,7 +27,8 @@ ROOT = Path(__file__).resolve().parent
 PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6", 89: "OSPF"}
 SERVICES = {22: "SSH", 53: "DNS", 80: "HTTP", 123: "NTP", 161: "SNMP", 443: "HTTPS", 445: "SMB", 500: "IPsec", 993: "IMAPS", 1433: "MSSQL", 3306: "MySQL", 3389: "RDP", 5432: "PostgreSQL", 8080: "HTTP-alt", 8443: "HTTPS-alt"}
 REVERSE_PEN = 29305  # RFC 5103: reverse-direction standard information elements.
-ADDRESS_FIELDS = (8, 12, 15, 27, 28, 62)
+ADDRESS_FIELDS = {8:4,12:4,15:4,27:16,28:16,62:16}
+SCALAR_FIELDS = {1,2,4,5,6,7,9,10,11,13,14,16,17,21,22,29,30,85,86,150,151,152,153,154,155,156,157,195}
 
 
 class DecodeError(ValueError):
@@ -85,10 +86,11 @@ class Decoder:
             if length != len(data):
                 raise DecodeError("IPFIX message length mismatch")
         key = (peer, version, domain)
-        if version == 9:
-            self._reboot(key, uptime)
-        # UDP templates expire; stale templates must never decode a new layout.
-        self.templates = {k: v for k, v in self.templates.items() if now - v[2] < 1800}
+        # Stage updates so a bad set later in this datagram cannot replace a
+        # working template, or invalidate a session by changing its uptime.
+        restart = version == 9 and self._restarted(key, uptime)
+        templates = {k: v for k, v in self.templates.items()
+                     if now - v[2] < 1800 and not (restart and k[0] == key)}
         template_set = 0 if version == 9 else 2
         options_set = 1 if version == 9 else 3
         records, total_records, flow_records, uncertain = [], 0, 0, False
@@ -102,12 +104,12 @@ class Decoder:
             payload = data[offset + 4:offset + length]
             offset += length
             if set_id in (template_set, options_set):
-                self._templates(payload, key, version, set_id == options_set, now)
+                self._templates(payload, key, version, set_id == options_set, now, templates)
             elif set_id >= 256:
-                template = self.templates.get((key, set_id))
+                template = templates.get((key, set_id))
                 if not template:
                     self.stats["unknown_template_sets"] += 1
-                    self.stats["unknown_template_startup" if not any(k[0] == key for k in self.templates) else "unknown_template_active"] += 1
+                    self.stats["unknown_template_startup" if not any(k[0] == key for k in templates) else "unknown_template_active"] += 1
                     uncertain = True
                     continue
                 fields, options, _ = template
@@ -130,9 +132,20 @@ class Decoder:
                             raise DecodeError("Truncated data record")
                         value = payload[cursor:cursor + size]
                         cursor += size
-                        if not enterprise or enterprise == REVERSE_PEN:
-                            target = reverse if enterprise else values
-                            target[field] = value if field in ADDRESS_FIELDS else number(value)
+                        if options or enterprise not in (0,REVERSE_PEN):
+                            continue
+                        target = reverse if enterprise else values
+                        if field in ADDRESS_FIELDS:
+                            if size != ADDRESS_FIELDS[field]:
+                                raise DecodeError("Invalid address length")
+                            target[field] = value
+                        elif field in SCALAR_FIELDS:
+                            if not 1 <= size <= 8:
+                                raise DecodeError("Invalid numeric field length")
+                            decoded = number(value)
+                            if decoded > 0x7FFFFFFFFFFFFFFF and field not in (154,155,156,157):
+                                raise DecodeError("Numeric field exceeds storage range")
+                            target[field] = decoded
                     total_records += 1
                     if not options:
                         flow_records += 1
@@ -149,6 +162,9 @@ class Decoder:
                         self.stats["options_records"] += 1
                 if len(payload) - cursor > 3 or any(payload[cursor:]):
                     raise DecodeError("Invalid data set padding")
+        if version == 9:
+            self._reboot(key, uptime)
+        self.templates = templates
         increment = 1 if version == 9 else flow_records if self.sequence_mode == "softflowd" else total_records
         self._sequence(key, seq, increment, uncertain and version == 10)
         return records
@@ -181,7 +197,7 @@ class Decoder:
             forward["durationScope"] = backward["durationScope"] = "shared conversation"
         return [forward, backward]
 
-    def _templates(self, payload, key, version, options, now):
+    def _templates(self, payload, key, version, options, now, templates):
         cursor = 0
         while cursor + 4 <= len(payload):
             template_id, count = struct.unpack_from("!HH", payload, cursor)
@@ -219,18 +235,28 @@ class Decoder:
                     cursor += 4
                 if size == 0 or (version == 9 and size == 65535):
                     raise DecodeError("Invalid field length")
+                # A template may arrive by itself. Reject impossible fixed
+                # widths before they can displace a usable cached template.
+                if not options and enterprise in (0, REVERSE_PEN) and size != 65535:
+                    if field in ADDRESS_FIELDS and size != ADDRESS_FIELDS[field]:
+                        raise DecodeError("Invalid address length")
+                    if field in SCALAR_FIELDS and size > 8:
+                        raise DecodeError("Invalid numeric field length")
                 fields.append((field, size, enterprise))
-            if len(self.templates) >= 2048 and (key, template_id) not in self.templates:
+            if len(templates) >= 2048 and (key, template_id) not in templates:
                 raise DecodeError("Template cache capacity exceeded")
-            self.templates[(key, template_id)] = (fields, options, now)
+            templates[(key, template_id)] = (fields, options, now)
         if len(payload) - cursor > 3 or any(payload[cursor:]):
             raise DecodeError("Invalid template padding")
 
-    def _reboot(self, key, uptime):
+    def _restarted(self, key, uptime):
         previous = self.uptimes.get(key)
-        if previous is not None and uptime < previous and previous - uptime < 0x80000000:
-            self.templates = {k: v for k, v in self.templates.items() if k[0] != key}
+        return previous is not None and 0 < previous - uptime < 0x80000000
+
+    def _reboot(self, key, uptime):
+        if self._restarted(key, uptime):
             self.sequences.pop(key, None)
+            self.sequence_backtracks.pop(key, None)
             self.stats["exporter_restarts_or_reordering"] += 1
         self.uptimes[key] = uptime
 
@@ -243,6 +269,7 @@ class Decoder:
         observed = (seq - increment) & 0xFFFFFFFF if end_counter else seq
         if uncertain:
             self.sequences.pop(key, None)
+            self.sequence_backtracks.pop(key, None)
             self.stats["sequence_uncertain_messages"] += 1
             return
         if previous is not None:
@@ -297,8 +324,10 @@ class Decoder:
 
 class Collector:
     def __init__(self, exporter, db_path, internal_networks, name="edge-router-01", port=2055,
-                 retention=24, enricher=None, sequence_mode="standard", max_records=250000, silence_seconds=120):
+                 retention=24, enricher=None, sequence_mode="standard", max_records=250000, silence_seconds=120,
+                 udp_host="0.0.0.0"):
         self.exporter, self.name, self.port = exporter, name, port
+        self.udp_host = udp_host
         self.retention, self.max_records, self.silence_seconds = retention, max_records, silence_seconds
         self.networks = [ipaddress.ip_network(n.strip()) for n in internal_networks.split(",")]
         self.enricher = enricher
@@ -341,7 +370,7 @@ class Collector:
                     self.versions.add(number(data[:2]))
                     self.last_seen = received
                     self.stats["queue_latency_ms"]=max(0,round((now-received)*1000))
-                except (ValueError, struct.error) as exc:
+                except (ValueError, OverflowError, struct.error) as exc:
                     self.stats["malformed_datagrams"] += 1
                     self.last_error = str(exc)
             self.record_event(now, (self.stats + self.decoder.stats) - before)
@@ -353,8 +382,13 @@ class Collector:
                 for r in records:
                     key=(int(r['received']//300)*300,r['direction'],r['protocol'])
                     b=buckets.setdefault(key,[0,0,0]);b[0]+=r['bytes'];b[1]+=r['packets'];b[2]+=1
+                # SQLite promotes a large running total to REAL automatically,
+                # but the Python driver cannot bind an already-overflowed int.
+                def rollup_counter(n):
+                    return n if n < (1 << 63) else float(n)
                 self.db.executemany("INSERT INTO rollups VALUES (?,?,?,?,?,?) ON CONFLICT(bucket,direction,protocol) DO UPDATE SET bytes=bytes+excluded.bytes,packets=packets+excluded.packets,flows=flows+excluded.flows",
-                    [(*key,*value) for key,value in buckets.items()])
+                    [(*key,rollup_counter(volume),rollup_counter(packets),flows)
+                     for key,(volume,packets,flows) in buckets.items()])
                 if now-self.last_cleanup>60:
                     self.db.execute("DELETE FROM flows WHERE received < ?",(now-self.retention*3600,))
                     self.db.execute("DELETE FROM flows WHERE id < (SELECT id FROM flows ORDER BY id DESC LIMIT 1 OFFSET ?)",(self.max_records-1,))
@@ -368,7 +402,7 @@ class Collector:
                 self.stats['wire_flow_records']+=len(records)-len(biflows)
                 self.stats['reverse_directions']+=sum(r.get('biflowLeg')=='reverse' for r in records)
                 self.storage_error=None
-        except sqlite3.Error as exc:
+        except (sqlite3.Error,OverflowError) as exc:
             with self.write_lock: self.db.rollback()
             with self.lock:
                 self.stats['storage_errors']+=1
@@ -406,14 +440,18 @@ class Collector:
                 alerts.append(dict(id='queue-overflow',severity='error',message='The ingestion queue overflowed; exports were dropped.'))
             if recent['malformed_datagrams']:
                 alerts.append(dict(id='decode',severity='warning',message='Malformed exporter datagrams received in the last five minutes.'))
-            return dict(name=self.name,ip=self.exporter,port=self.port,lastSeen=self.last_seen,versions=sorted(self.versions),
+            return dict(name=self.name,ip=self.exporter,udpHost=self.udp_host,port=self.port,lastSeen=self.last_seen,versions=sorted(self.versions),
                 status='degraded' if alerts else 'healthy' if self.last_seen else 'idle',uptime=now-self.started,stats=stats,recent=dict(recent),recentSeconds=300,
                 templates=templates,lastError=self.last_error,storageError=self.storage_error,retentionHours=self.retention,maxRecords=self.max_records,
                 networks=[str(n) for n in self.networks],sequenceMode=self.decoder.sequence_mode,alerts=alerts,summaryRetentionDays=30)
 
     def snapshot(self, minutes=60, params=None):
-        params=dict(params or {},minutes=minutes)
+        params=dict(params or {})
+        params.setdefault('minutes',minutes)
         result=self.store.summary(params)
+        # Freeze the receipt window before enrichment and secondary queries.
+        start,end=result['start'],result['end']
+        params.update(start=start,end=end)
         result['exporter']=self.health()
         if self.enricher:
             addresses=[ip for r in result['flows'] for ip in (r['src'],r['dst'])]
@@ -424,7 +462,6 @@ class Collector:
         else: result['enrichment']={}
         result['destinationAsns']=self.store.asn_ranking(params,self.intelligence())
         if str(params.get('compare','0'))=='1':
-            start,end=self.store.window(params)
             previous=self.store.summary({'start':start-(end-start),'end':start})
             result['previous']=dict(totals=previous['totals'],series=previous['series'],start=previous['start'],end=previous['end'])
         return result
@@ -451,9 +488,11 @@ def summarize(records, minutes, now, exporter):
             item["packets"] += r["packets"]
             item["flows"] += 1
         for key, direction in ((r["input"], "ingress"), (r["output"], "egress")):
-            item = interfaces.setdefault(key, dict(id=key, name=f"ifIndex {key}", ingress=0, egress=0, flows=0))
+            item = interfaces.setdefault(key, dict(id=key, name=f"ifIndex {key}", ingress=0, egress=0, observedBps=0, flows=0))
             item[direction] += r["bytes"]*8/(minutes*60)
-            item["flows"] += 1
+            if direction == "ingress" or r["input"] != r["output"]:
+                item["observedBps"] += r["bytes"]*8/(minutes*60)
+                item["flows"] += 1
     sort = lambda mapping: sorted(mapping.values(), key=lambda r:r["bytes"], reverse=True)
     return dict(mode="live", now=now*1000, minutes=minutes, exporter=exporter, series=series,
         totals=dict(bytes=total_bytes, packets=total_packets, flows=len(records), exportRecords=len(wire_records), sources=len(sources), bps=total_bytes*8/(minutes*60), pps=total_packets/(minutes*60)),

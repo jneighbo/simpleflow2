@@ -1,6 +1,8 @@
 import socket
+import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from enrichment import Enricher
 
@@ -86,6 +88,33 @@ class EnrichmentTests(unittest.TestCase):
         self.assertEqual([a['asn'] for a in result['asns']], [13335, 64500])
         self.e._lookup('bgp', '8.8.8.8')
         self.assertEqual(self.e.snapshot(['8.8.8.8'])['8.8.8.8']['bgpStatus'], 'error')
+
+    def test_disabled_intelligence_stays_out_of_search_and_export(self):
+        self.e._lookup('dns','8.8.8.8')
+        self.e._lookup('bgp','8.8.8.8')
+        self.e.asn=False
+        entry=self.e.cached_entries()['8.8.8.8']
+        self.assertEqual(entry['hostname'],'dns.google')
+        self.assertNotIn('asns',entry)
+        self.e.rdns=False
+        self.assertEqual(self.e.cached_entries(),{})
+
+    def test_cache_write_error_and_corrupt_entry_are_recoverable(self):
+        with patch.object(self.e,'_save',side_effect=sqlite3.OperationalError('busy')):
+            self.e._lookup('dns','8.8.8.8')
+        self.assertEqual(self.e.errors,1)
+        self.e._lookup('dns','8.8.8.8')
+        self.assertEqual(self.e.completed,1)
+        with self.e.db:
+            self.e.db.execute("UPDATE cache SET value='invalid'")
+        self.assertEqual(self.e.cached_entries(),{})
+        self.assertEqual(self.e.snapshot(['8.8.8.8'])['8.8.8.8']['dnsStatus'],'pending')
+
+    def test_misshapen_cache_objects_do_not_reach_aggregations(self):
+        self.e._save('bgp','8.8.8.8',{'status':'resolved','asns':[{'asn':None}]},600)
+        self.e._save('dns','8.8.8.8',{'status':'resolved','hostname':{}},600)
+        self.assertEqual(self.e.cached_entries(),{})
+        self.assertEqual(self.e.snapshot(['8.8.8.8'])['8.8.8.8']['bgpStatus'],'pending')
 
 
 if __name__ == '__main__':

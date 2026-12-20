@@ -75,10 +75,11 @@ def make_handler(collector,root,demo=False):
                 return super().do_GET()
             try:
                 params={k:v[-1] for k,v in parse_qs(parsed.query).items()}
+                if demo:
+                    return self.json({'mode':'demo','status':'demo','alerts':[]})
                 if parsed.path=='/api/health':
                     e=collector.health()
                     return self.json(dict(status=e['status'],alerts=e['alerts'],uptime=e['uptime'],lastSeen=e['lastSeen']),503 if e['alerts'] else 200)
-                if demo:return self.json({'mode':'demo'})
                 if parsed.path=='/api/snapshot':
                     key=json.dumps(params,sort_keys=True)
                     with cache_lock:
@@ -91,14 +92,17 @@ def make_handler(collector,root,demo=False):
                             if len(cache)>32:cache.clear()
                             cache[key]=(time.monotonic(),result)
                     return self.json(result)
-                intel=collector.intelligence()
+                if parsed.path=='/api/sankey':
+                    return self.json(collector.store.sankey(params,collector.intelligence()))
                 if parsed.path=='/api/flows':
+                    filters=('q','asn','destinationOrigin')
+                    intel=collector.intelligence() if any(params.get(k) for k in filters) else {}
                     result=collector.store.query(params,intel)
                     ips=[ip for r in result['flows'] for ip in (r['src'],r['dst'])]
                     result['enrichment']=collector.enricher.snapshot(ips) if collector.enricher else {}
                     return self.json(result)
                 if parsed.path=='/api/flows.csv':
-                    stream=collector.store.csv(params,intel);first=next(stream)
+                    stream=collector.store.csv(params,collector.intelligence());first=next(stream)
                     self.send_response(200);self.send_header('Content-Type','text/csv; charset=utf-8')
                     self.send_header('Content-Disposition','attachment; filename="simpleflow-flows.csv"')
                     self.send_header('Cache-Control','no-store');self.end_headers()
@@ -113,7 +117,7 @@ def make_handler(collector,root,demo=False):
                     return self.json(result)
                 if parsed.path=='/api/endpoint':
                     result=collector.store.endpoint(params.get('ip',''),params)
-                    ips=[params['ip'],*[r['name'] for r in result['peers']]]
+                    ips=[result['ip'],*[r['name'] for r in result['peers']]] if result['totals']['flows'] else []
                     result['enrichment']=collector.enricher.snapshot(ips) if collector.enricher else {}
                     return self.json(result)
                 if parsed.path=='/api/conversation':
@@ -134,6 +138,17 @@ def make_handler(collector,root,demo=False):
 
 def run_collector(Collector,root):
     args=parse_args(root)
+    if args.demo:
+        # The browser generates sample flows. Never open the live database,
+        # start enrichment, or compete with the real collector for its UDP port.
+        with ThreadingHTTPServer((args.http_host,args.http_port),make_handler(None,root,True)) as server:
+            def stop_demo(*_):
+                threading.Thread(target=server.shutdown,daemon=True).start()
+            signal.signal(signal.SIGINT,stop_demo)
+            signal.signal(signal.SIGTERM,stop_demo)
+            print(f'SimpleFlow demo → http://{args.http_host}:{args.http_port}',flush=True)
+            server.serve_forever()
+        return
     Path(args.db).parent.mkdir(parents=True,exist_ok=True)
     Path(args.alert_log).parent.mkdir(parents=True,exist_ok=True)
     alerts_logger=logging.getLogger('simpleflow.alerts');alerts_logger.setLevel(logging.INFO);alerts_logger.propagate=False
@@ -141,7 +156,7 @@ def run_collector(Collector,root):
     handler.setFormatter(logging.Formatter('%(message)s'));alerts_logger.addHandler(handler)
     enrichment=Enricher(str(Path(args.db).with_name('enrichment.sqlite3')),rdns=not args.no_rdns,asn=not args.no_asn)
     collector=Collector(args.exporter,args.db,args.networks,args.name,args.udp_port,args.retention_hours,enrichment,
-        args.sequence_mode,args.max_records,args.silence_seconds)
+        args.sequence_mode,args.max_records,args.silence_seconds,udp_host=args.udp_host)
     pending=queue.Queue(maxsize=args.queue_size);stop=threading.Event();receiver_done=threading.Event();writer_done=threading.Event()
     udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);udp.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4*1024*1024)
     udp.settimeout(.5);udp.bind((args.udp_host,args.udp_port))
@@ -181,7 +196,7 @@ def run_collector(Collector,root):
             for ident in active-current.keys():
                 alerts_logger.info(json.dumps(dict(time=time.time(),event='resolved',id=ident)))
             active=set(current)
-    server=ThreadingHTTPServer((args.http_host,args.http_port),make_handler(collector,root,args.demo))
+    server=ThreadingHTTPServer((args.http_host,args.http_port),make_handler(collector,root))
     threads=[threading.Thread(target=fn,name=name,daemon=True) for fn,name in ((receive,'udp-receiver'),(write,'flow-writer'),(monitor,'health-monitor'))]
     for thread in threads:thread.start()
     def shutdown(*_):
@@ -192,4 +207,4 @@ def run_collector(Collector,root):
     try:server.serve_forever()
     finally:
         stop.set();udp.close();threads[0].join(timeout=2);threads[1].join();server.server_close()
-        collector.db.close();enrichment.close();handler.close()
+        collector.db.close();enrichment.close();alerts_logger.removeHandler(handler);handler.close()

@@ -28,7 +28,7 @@ JSON keys use underscores. CLI flags use hyphens and override the file. Unknown 
 | `db` | `.data/flows.sqlite3` in the checkout | Raw records and 30-day summaries |
 | `alert_log` | `.data/alerts.jsonl` in the checkout | Rotating local alert event log |
 | `no_rdns`, `no_asn` | `false` | Disable DNS or RIPEstat enrichment |
-| `demo` | `false` | Serve simulated dashboard data |
+| `demo` | `false` | Serve simulated dashboard data over HTTP only. No UDP collection, database access, or lookups. |
 
 The pfSense example uses seven days and one million raw records. The row cap still applies; configuring seven days does not guarantee seven days of raw data at high flow rates. Five-minute summary counters are kept for 30 days independently and displayed as hourly history. Missing summary buckets mean no recorded observation, not verified zero traffic.
 
@@ -65,13 +65,15 @@ Diagnostics separates lifetime counters from five-minute increases, storage fail
 ## Investigation API
 
 - `/api/snapshot?minutes=60&compare=1` returns SQL aggregates, the latest 50 preview records, current health, and an optional previous-period comparison. The `topDevices` list ranks up to five local IPs by combined `bytes` across the selected retained window. Each entry includes `ip`, `downloadBytes` (ingress to the device), and `uploadBytes` (egress from the device).
-- `/api/flows?minutes=60&limit=50&offset=0`: all retained records, server-side pagination. Filters: `q`, `cidr`, `asn`, `port`, `flags` (comma-separated bits, all required), `protocol`, `direction`, `application`, `endpoint`. Sort: `sort=received|bytes|packets`, `order=asc|desc`.
-- `/api/flows.csv`: same filters; streams **all** matching retained records, not only the displayed page. Current cached enrichment is included and spreadsheet formula prefixes are escaped.
+- `/api/sankey?minutes=60&direction=all` returns `paths` with a local `device`, inferred `service`, remote `network`, and `bytes`, plus `deviceNames` and `networkNames`. Use `start` and `end` for a specific time window. Direction accepts `Ingress` (download), `Egress` (upload), or `all` (both). Only internet traffic counts. Each origin set forms one network even when it contains multiple AS numbers. Without cached origins, the remote IP identifies the network. Each column keeps the five largest groups by bytes and uses `null` for the remainder, giving at most 216 paths.
+- `/api/flows?minutes=60&limit=50&offset=0` pages through matching retained records. Combine `q`, `cidr`, `asn`, `port`, `flags` (comma-separated bits, all required), `protocol`, `direction`, `application`, `endpoint`, and `destinationOrigin`. Set `sort=received|bytes|packets` and `order=asc|desc`.
+- `endpoint` matches an exact IP on either side. `asn` matches either endpoint's cached origins. `destinationOrigin` takes the exact destination group from `destinationAsns[].name`, such as `AS64500 / AS64501`. The response echoes the selected group. Restart the collector after upgrading so the new filter is available to the dashboard.
+- `/api/flows.csv` streams all matching retained records with the same filters. It includes cached DNS and BGP lookup statuses and escapes spreadsheet formula prefixes. This endpoint preserves raw integer counters. Aggregate byte and packet totals use floating-point sums and can round above 2⁵³.
 - `/api/endpoints`, `/api/endpoint?ip=10.0.0.7`: sent/received totals, peers, services, and observed times within the selected raw window.
 - `/api/conversation?id=42`: both stored directions of one exported bidirectional record, independent of the current explorer page. Periodic exports are not stitched into a session.
 - `/api/history?days=30`: hourly summary counters and an `observed` flag for each bucket.
 
-Time windows accept `minutes` (1–43,200), or Unix-second `start` and `end`. Windows are half-open: `start <= received < end`. Flow responses include `start`, `end`, and `maxId`; reuse all three for stable pages/exports while new flows arrive. Retention can still expire records during an investigation.
+Time windows accept `minutes` (1–43,200), or Unix-second `start` and `end`. Each window includes its start and excludes its end. The preceding comparison ends exactly at the current start. Reuse the `start`, `end`, and `maxId` from a flow response to keep pages and exports stable as new traffic arrives. Retention and changes in cached origin data can still affect results.
 
 Saved views live only in the current browser. “Copy view link” includes filters and selected time intervals in the URL fragment; the recipient needs access to the same collector and retained data. Chart dragging selects an interval; “Choose interval” provides a keyboard-accessible alternative. Solid lines represent the selected period, dashed lines the preceding equal-length period.
 

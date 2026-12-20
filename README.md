@@ -1,33 +1,43 @@
 # SimpleFlow
 
-A single-exporter NetFlow collector with a responsive web dashboard. Python 3.10+ and a browser are the only requirements; no pip or npm packages are needed.
+SimpleFlow turns NetFlow and IPFIX exports from one router into a local traffic dashboard. See which devices use the most bandwidth, follow traffic to internet networks, and inspect both directions of a conversation.
 
-The private hosted site is a **simulated demonstration**. Real UDP collection and data storage run on your machine. The hosted demo never receives your network telemetry.
+Run it with Python 3.10+ and a browser. No pip or npm packages are required.
+
+[Start collecting](#start-collecting) · [Try the demo](#explore-the-demo) · [Operating guide](docs/operations.md)
 
 ## Screenshots
 
-All screenshots use simulated traffic and illustrative endpoint names in the dark theme.
+All four screenshots use simulated traffic and illustrative device and network names.
 
-### Overview
+### Traffic Sankey · Midnight
 
-Throughput, flow counts, and traffic trends at a glance. The screenshot shows the earlier Protocol mix panel. The current dashboard shows internet usage by device in that space.
+Follow a device through the services it uses to the networks it contacts. Wider bands carry more bytes. Select a label to isolate its paths, or switch between downloads and uploads.
 
-![SimpleFlow overview with traffic metrics, a bandwidth chart, and protocol distribution](docs/screenshots/overview.jpg)
+![Midnight Sankey linking local devices to services and internet networks by traffic volume](docs/screenshots/sankey.png)
 
-### Diagnostics
+### Overview · Midnight
 
-Collector health, export integrity counters, and template visibility.
+Compare upload and download volume by device alongside the bandwidth chart. Select a destination network to see the flows behind its ranking.
 
-![SimpleFlow diagnostics with accepted datagrams, decoded flows, sequence gaps, and template counters](docs/screenshots/diagnostics.jpg)
+![Midnight overview showing bandwidth over time, device usage, top talkers, and destination networks](docs/screenshots/overview.png)
 
-### Conversation
+### Conversation · Ocean
 
-Both directions of an IPFIX bidirectional export, with independent counters and TCP flags.
+Compare bytes, packets, and TCP flags in each direction of a single IPFIX export.
 
-![SimpleFlow paired conversation with forward and reverse direction details](docs/screenshots/conversation.jpg)
+![Ocean conversation view showing forward and reverse traffic side by side](docs/screenshots/conversation.png)
+
+### Diagnostics · Dark
+
+Check exporter activity, template status, sequence gaps, and storage errors.
+
+![Dark green diagnostics dashboard with export counters, template cache, and collector health](docs/screenshots/diagnostics.png)
 
 ## What is new in 2.0
 
+- Interactive Sankey diagram with direction filters and CSV export for selected paths.
+- Ocean and Midnight themes, a collapsible sidebar, and locally bundled Carbon icons.
 - Explicit softflowd IPFIX sequence compatibility and recent diagnostic counters.
 - Server-side flow search, pagination, and complete filtered CSV exports.
 - Endpoint profiles and paired bidirectional conversation pages.
@@ -63,22 +73,27 @@ The HTTP server binds to loopback. To serve other machines, use an authenticated
 python3 collector.py --demo
 ```
 
-Alternatively add `?demo=1` to a local dashboard URL. Demo mode is visibly labeled throughout the UI. For a static preview, serve `dist/` with any HTTP server and add `?demo=1`. The hosted version automatically selects demo mode when its local-only API is absent. The UI never silently swaps an established live session to demo after a connection failure.
+The `--demo` command serves only the web interface. It leaves the database, alert log, lookup workers, and UDP listener alone. To run it alongside a collector, choose a different HTTP port with `--http-port`.
+
+Adding `?demo=1` to a dashboard URL shows sample traffic in that tab while the collector continues running. You can also serve `dist/` with a static HTTP server and add `?demo=1`. The hosted version can recognize a missing API on first load. Network failures and server errors display a disconnected state.
 
 ## Views
 
 Use **Text size** in the top bar to choose 100%, 125%, 150%, 175%, or 200%. It enlarges text throughout the dashboard, including tables, charts, filters, and details. The setting is saved per browser and site, survives reloads, and is independent of the color theme. Choose 100% to restore the original size.
 
-Use the **Theme** selector in the top bar to choose Light, Dark, or System. Your choice is saved in this browser and applies across all views. System follows your operating system’s appearance.
+Use **Theme** in the top bar to choose a color scheme. **Ocean** pairs a light slate background with blue accents. **Midnight** uses dark indigo panels with lavender and cyan charts. **Light** and **Dark** keep the original green palette, and **System** switches between them based on your operating system’s appearance. The browser remembers your choice across views and reloads.
 
 On desktop, use the button beside **SimpleFlow** to collapse the sidebar to icons. Hover over an icon for its label. The button below the logo expands the sidebar again. Your browser remembers this setting. On narrow screens, the menu opens with full labels.
 
+The sidebar uses [IBM Carbon icons](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) from `@carbon/icons` 11.91.0. The [local SVG file](dist/sidebar-icons.svg) combines the original shapes into symbols and records their source names in `data-carbon`. Copyright 2015 IBM Corp. Distributed under the [Apache License 2.0](dist/carbon-LICENSE.txt).
+
 - **Overview** shows throughput, flow counts, traffic trends, top talkers, destination networks, and inferred services. The bandwidth chart uses Mbps. Hover over an interval to see the decimal MB transferred.
 - **Who’s using the internet?** ranks up to five local IP addresses by total data transferred in the selected time range. Each bar shows that device’s download and upload shares. Transfers within the local network and transit traffic are excluded. Select a device to see its traffic history, peers, and services.
-- **Flow explorer:** IP/hostname/port/protocol/origin-AS/organization search, protocol/direction/service filters, byte sorting, pagination, CSV export, CIDR/origin-AS/port/TCP-flag filters, saved views, and complete filtered CSV export.
-- **Endpoints and conversations:** per-endpoint traffic history, peers, services, observed times, and both directions of one bidirectional export.
-- **History:** 30-day summary counters, independent of raw-flow retention.
-- **Interfaces:** exported input/output ifIndex and observed average ingress/egress rates. Capacity, device interface names, and operational status require SNMP and are not collected. Friendly interface names in the demo are illustrative.
+- **Sankey** connects local devices, inferred services, and internet networks. Wider bands represent more bytes. Choose **Downloads** or **Uploads** to follow traffic from left to right, or **Both directions** to see total usage by device. Select a label to isolate its paths. **Show paths** lists them and **Export paths** saves the current selection as CSV. Each column keeps its five busiest groups and combines the rest. Networks use cached BGP origins when available and otherwise show the remote IP.
+- **Flow explorer** searches retained flows and exports all matching pages. Select a destination AS group on Overview to filter by that exact destination group. Use **Clear selection** to remove this restriction while keeping the other filters.
+- **Endpoints and conversations** show traffic history, peers, services, and individual export records. **View all endpoint flows** matches the exact IP in either direction. **Export conversation** saves only the retained directions of that export.
+- **History** shows 30 days of hourly summaries and exports them with an `observed` flag. A missing observation can indicate a collection gap.
+- **Interfaces** shows average ingress and egress rates by exported ifIndex. When softflowd reports the same input and output interface, both rates include that observation. The interface total and record count include it once. Demo interface names are illustrative.
 - **Exporter:** single-source identity, accepted formats, freshness, internal networks, retention, and startup guidance.
 - **Diagnostics:** valid-source datagram count, decoded records, malformed datagrams, estimated sequence gaps, rejected sources, options record count, cache contents, and restart/reordering counters. Counters reset on service restart; stored flows persist.
 
@@ -130,6 +145,7 @@ The conversation page retrieves both retained directions even when they are on d
 python3 -m unittest discover -s tests -v
 node --check dist/app.js
 node --check dist/workspace.js
+node --check dist/sankey.js
 node tests/test_frontend.cjs
 ```
 
