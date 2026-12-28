@@ -55,12 +55,35 @@
  .device-panel .panel-head p{display:none}
 }
 .traffic-chart{height:max(219px,13.6875rem)}
-.chart-tip{max-width:min(100%,calc(100vw - 48px));white-space:normal;font-size:.875rem}
-.chart-tip small,.chart-tip-caption{font-size:.75rem;line-height:1.5}
-.chart-tip-caption{margin-bottom:8px}
-.chart-tip-values{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px}
-.chart-tip-values strong{font-family:var(--mono);font-weight:500;text-align:right;white-space:nowrap}
-.chart-tip-total{border-top:1px solid currentColor;padding-top:7px;margin-top:3px}
+/* Use the legend's space above the plot at every pointer position. */
+.chart-readout{container:readout / inline-size;display:grid;grid-template-columns:minmax(0,1fr);margin:0 15px;pointer-events:none}
+.chart-reading{
+ grid-area:1/1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.5rem .75rem;
+ padding:.625rem .75rem;border-radius:7px;background:color-mix(in srgb,var(--ink) 4%,var(--panel));
+ font-variant-numeric:tabular-nums;line-height:1.35;overflow-wrap:anywhere
+}
+.chart-reading[hidden]{display:none}
+#chart-tip{background:color-mix(in srgb,var(--green) 10%,var(--panel))}
+#chart-tip:not([hidden])+.chart-reading{visibility:hidden}
+.chart-reading small{display:flex;align-items:center;gap:.35rem;font-size:.6875rem;color:color-mix(in srgb,var(--ink) 60%,var(--muted))}
+.chart-reading strong{display:block;font-size:.8125rem;font-weight:600;margin-top:.1rem}
+.chart-reading .legend-dot{width:.45rem;height:.45rem}
+.chart-reading>div:first-child strong{color:var(--green)}
+.chart-readout.rate .chart-reading{grid-template-columns:1fr 2fr}
+@container readout (max-width:38rem){
+ .bandwidth .chart-reading{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .bandwidth .chart-reading>div:first-child{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:.4rem}
+}
+@container readout (max-width:30rem){
+ .bandwidth .chart-reading{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container readout (max-width:18rem){
+ .chart-readout.rate .chart-reading{grid-template-columns:minmax(0,1fr)}
+}
+@container readout (max-width:16rem){
+ .chart-readout .chart-reading{grid-template-columns:minmax(0,1fr);padding:.5rem;gap:.45rem}
+ .bandwidth .chart-reading>div:first-child{display:block}
+}
 .endpoint-stack{min-width:9.0625rem;max-width:15.3125rem}
 .endpoint-name,.endpoint-as{max-width:15.3125rem}
 .top-talkers .panel-head h2{font-size:calc(.8125rem + 1pt)}

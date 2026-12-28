@@ -2,7 +2,7 @@
 // Restore text size before the first paint, independently of the color theme.
 (() => {
  const key='simpleflow-text-size';
- const sizes=[100,125,150,175,200];
+ const sizes=[100,115,125,150,175,200];
  const valid=value=>sizes.includes(Number(value))?Number(value):100;
  let preference=100;
  try{preference=valid(localStorage.getItem(key));}catch{/* Storage may be unavailable. */}

@@ -1,0 +1,53 @@
+:host{display:block;container-type:inline-size;overflow:hidden;border-radius:16px}
+[hidden]{display:none!important}
+.shell{background:var(--bg);color:var(--ink);font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+.legend{padding:12px 18px;flex-wrap:wrap}
+.dashboard{gap:1px;grid-template-columns:minmax(0,1fr) 323px}
+aside,.observatory{border-radius:0;border:none}
+#sky{min-height:clamp(510px,100svh - 350px,900px)}
+footer{padding:11px 18px;font-size:12px}
+#empty{position:absolute;top:44%;width:100%;padding:20px 10px;text-align:center;color:var(--ink)}
+#tags button b,#networks b{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:138px}
+#tags button{max-width:152px}
+.identity{flex-wrap:wrap;gap:5px 10px;overflow-wrap:anywhere}
+h2{font-size:23px}
+#asn{font-size:11px}
+:host(.measured) .columns,:host(.measured) #networks button{grid-template-columns:minmax(0,1fr) 74px 86px}
+:host(.measured) #networks{grid-template-rows:none;grid-auto-rows:42px;flex:none}
+:host(.measured) #networks b{display:block;max-width:100%}
+:host(.measured) .stats strong{font-size:20px}
+:host(.measured) .values{font-size:11px}
+#scope{margin:10px 10px 3px;font-size:12px}
+#full{padding:8px;font-size:12px}
+#full[aria-pressed=true]{color:#8afcf0;background:#1c454d;border-color:#397a80}
+#time:empty{display:none}
+#time{font-size:12px}
+#seek.whole::-webkit-slider-thumb{opacity:0}
+#seek.whole::-moz-range-thumb{opacity:0}
+.ticks{white-space:nowrap}
+@container(max-width:960px){
+ .dashboard{display:block}#sky{min-height:0;aspect-ratio:1.25}
+ aside{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:1px}
+ #tags button{max-width:116px}
+}
+@container(max-width:675px){
+ aside{display:block}#sky{aspect-ratio:.9}
+ .legend{gap:12px;padding:9px 12px}
+ #tags button{max-width:85px}
+ #tags button b{max-width:75px}
+ #tags button span{font-size:9px}
+ .hud span{font-size:10px;max-width:155px}
+ .ticks span:nth-child(2),.ticks span:nth-child(3){display:none}
+ :host(.measured) .transport{flex-wrap:wrap}
+ :host(.measured) #time{order:4;width:100%;text-align:center}
+ :host(.measured) #networks button,:host(.measured) .columns{grid-template-columns:minmax(0,1fr) 65px 77px;font-size:11px}
+ .ticks{font-size:9px}
+}
+
+.legend #transit{margin-left:auto;color:#ffca87;font-size:12px}
+@container(max-width:390px){
+ .legend #transit{font-size:10px}
+ #tags button span{letter-spacing:-.25px}
+}
+#peer{font:12px/1.5 var(--mono);margin:12px 0 0;color:#bceee8;overflow-wrap:anywhere;white-space:pre-line;user-select:text}
+#tooltip{font-size:13px;font-variant-numeric:tabular-nums}

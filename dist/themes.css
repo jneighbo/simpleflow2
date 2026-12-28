@@ -72,9 +72,6 @@
  & .protocol-mini{color:var(--track-ink)}
  & .status-strip .separator{background:var(--line)}
  & .chart-grid{stroke:var(--line)}
- & .chart-axis{fill:var(--muted)}
- & .chart-tip{background:var(--tooltip);color:var(--tooltip-ink);box-shadow:0 4px 16px #0005}
- & .chart-tip small{color:var(--tooltip-muted)}
  & .setup-code{background:var(--code);color:var(--code-ink)}
  & :is(.drawer-backdrop,.modal-backdrop){background:var(--veil)}
  & .search-box input::placeholder,& .filter-field input::placeholder{color:var(--muted);opacity:1}

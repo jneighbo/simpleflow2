@@ -4,6 +4,7 @@ import struct
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import sys
 
@@ -138,6 +139,67 @@ class DecoderTests(unittest.TestCase):
         records = self.decoder.decode(message(10, [flow_set(3, tpl), flow_set(257, struct.pack('!II', 1, 100))]), self.peer)
         self.assertEqual(records, [])
         self.assertEqual(self.decoder.stats['options_records'], 1)
+
+
+class TemplateHealthTests(unittest.TestCase):
+    peer = ('127.0.0.1', 9000)
+
+    def collector(self):
+        c = Collector(self.peer[0], ':memory:', '10.0.0.0/8')
+        self.addCleanup(c.db.close)
+        return c
+
+    def test_missing_template_alert_follows_the_export_session(self):
+        for port, domain, version in [(9001, 1, 10), (9000, 2, 10), (9000, 1, 9)]:
+            with self.subTest(port=port, domain=domain, version=version):
+                c = self.collector()
+                c.started -= 120
+                c.ingest(message(10, [flow_set(2, template())]), self.peer)
+                peer = (self.peer[0], port)
+                missing = message(version, [flow_set(256, PAYLOAD)], domain=domain)
+                c.ingest_batch([(missing, peer)] * 3)
+                health = c.health()
+                self.assertEqual(health['recent']['unknown_template_startup'], 3)
+                self.assertEqual(c.stats['records'], 0)
+                self.assertEqual(health['status'], 'degraded')
+                self.assertEqual([a['id'] for a in health['alerts']], ['missing-templates'])
+
+                # An unrelated template in the right session cannot decode these sets.
+                kind = 2 if version == 10 else 0
+                c.ingest(message(version, [flow_set(kind, template(257))], domain=domain), peer)
+                self.assertEqual(c.health()['status'], 'degraded')
+                c.ingest(message(version, domain=domain), peer)
+                self.assertEqual(c.health()['status'], 'healthy')
+                self.assertEqual(c.stats['records'], 1)
+                self.assertEqual(c.health()['recent']['unknown_template_sets'], 3)
+
+    def test_missing_sets_honor_startup_grace_and_five_minute_window(self):
+        with patch('collector.time.time', return_value=10000) as clock:
+            c = self.collector()
+            missing = message(10, [flow_set(256, PAYLOAD)])
+            c.ingest_batch([(missing, self.peer)] * 3)
+            self.assertEqual(c.health()['status'], 'healthy')
+            clock.return_value += 61
+            self.assertEqual(c.health()['status'], 'degraded')
+            clock.return_value += 240
+            c.ingest(missing, self.peer)
+            self.assertEqual(c.health()['status'], 'healthy')
+
+    def test_active_template_misses_clear_only_when_resolved(self):
+        c = self.collector()
+        c.ingest(message(10), self.peer)
+        other = ('127.0.0.1', 9001)
+        c.ingest(message(10), other)
+        missing = message(10, [flow_set(257, PAYLOAD)])
+        c.ingest_batch([(missing, self.peer), (missing, other), (missing, self.peer)])
+        self.assertEqual(c.health()['status'], 'healthy')
+        c.ingest(missing, self.peer)
+        self.assertEqual(c.health()['status'], 'degraded')
+        refresh = message(10, [flow_set(2, template(257))])
+        c.ingest(refresh, other)
+        self.assertEqual(c.health()['status'], 'degraded')
+        c.ingest(refresh, self.peer)
+        self.assertEqual(c.health()['status'], 'healthy')
 
 
 class CollectorTests(unittest.TestCase):

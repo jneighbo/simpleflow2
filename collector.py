@@ -15,8 +15,8 @@ import struct
 import threading
 import time
 import uuid
-from collections import Counter, deque
-from storage import FlowStore, initialize, metadata
+from collections import Counter, OrderedDict, deque
+from storage import FlowStore, initialize, metadata, reserve_flow_ids
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -47,6 +47,7 @@ class Decoder:
         self.sequence_mode = sequence_mode
         self.sequence_backtracks = Counter()
         self.templates = {}
+        self._template_misses = OrderedDict()
         self.sequences = {}
         self.uptimes = {}
         self.stats = Counter()
@@ -93,7 +94,7 @@ class Decoder:
                      if now - v[2] < 1800 and not (restart and k[0] == key)}
         template_set = 0 if version == 9 else 2
         options_set = 1 if version == 9 else 3
-        records, total_records, flow_records, uncertain = [], 0, 0, False
+        records, total_records, flow_records, misses = [], 0, 0, []
         offset = header
         while offset < len(data):
             if len(data) - offset < 4:
@@ -108,9 +109,8 @@ class Decoder:
             elif set_id >= 256:
                 template = templates.get((key, set_id))
                 if not template:
-                    self.stats["unknown_template_sets"] += 1
-                    self.stats["unknown_template_startup" if not any(k[0] == key for k in templates) else "unknown_template_active"] += 1
-                    uncertain = True
+                    startup = not any(k[0] == key for k in templates)
+                    misses.append((set_id, startup))
                     continue
                 fields, options, _ = template
                 cursor = 0
@@ -165,9 +165,43 @@ class Decoder:
         if version == 9:
             self._reboot(key, uptime)
         self.templates = templates
+        self._track_template_misses(key, misses, now)
         increment = 1 if version == 9 else flow_records if self.sequence_mode == "softflowd" else total_records
-        self._sequence(key, seq, increment, uncertain and version == 10)
+        self._sequence(key, seq, increment, bool(misses) and version == 10)
         return records
+
+    def _track_template_misses(self, key, misses, now):
+        # Commit only after validation. Recover only the exact session/template
+        # that arrived, without erasing the historical counts in Diagnostics.
+        pending = self._template_misses
+        for scope in pending.keys() & self.templates.keys():
+            del pending[scope]
+        for template_id, startup in misses:
+            self.stats["unknown_template_sets"] += 1
+            self.stats["unknown_template_startup" if startup else "unknown_template_active"] += 1
+            scope = (key, template_id)
+            if scope in self.templates:
+                continue  # The template arrived later in this same message.
+            # Three is the alert threshold. Bound both history and scope count.
+            events = pending.pop(scope, None)
+            if events is None:
+                events = deque(maxlen=3)
+            events.append((now, startup))
+            pending[scope] = events
+            if len(pending) > 2048:
+                pending.popitem(last=False)
+
+    def missing_template_alert(self, now, started):
+        counts = Counter()
+        for scope, events in list(self._template_misses.items()):
+            if events[-1][0] < now - 300:
+                del self._template_misses[scope]
+                continue
+            session, _ = scope
+            for when, startup in events:
+                if when >= now - 300 and (not startup or now - started > 60):
+                    counts[session] += 1
+        return any(count >= 3 for count in counts.values())
 
     def _biflow(self, values, reverse, forward, version, domain, now, export_time):
         """Normalize a wire Biflow into paired directions without duplicating counters.
@@ -376,8 +410,9 @@ class Collector:
             self.record_event(now, (self.stats + self.decoder.stats) - before)
         try:
             with self.write_lock:
-                self.db.executemany("INSERT INTO flows (received,bytes,packets,protocol,src,dst,data,src_port,dst_port,flags,direction,application,flow_key,src_as,dst_as) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    [(r["received"],r["bytes"],r["packets"],r["protocol"],r["src"],r["dst"],json.dumps(r),*metadata(r)) for r in records])
+                ids=reserve_flow_ids(self.db,len(records))
+                self.db.executemany("INSERT INTO flows (id,received,bytes,packets,protocol,src,dst,data,src_port,dst_port,flags,direction,application,flow_key,src_as,dst_as) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(ident,r["received"],r["bytes"],r["packets"],r["protocol"],r["src"],r["dst"],json.dumps(r),*metadata(r)) for ident,r in zip(ids,records)])
                 buckets = {}
                 for r in records:
                     key=(int(r['received']//300)*300,r['direction'],r['protocol'])
@@ -432,7 +467,7 @@ class Collector:
             alerts=[]
             if now-(self.last_seen or self.started)>self.silence_seconds:
                 alerts.append(dict(id='exporter-silent',severity='warning',message=f'No valid exporter packets for {int(now-(self.last_seen or self.started))} seconds.'))
-            if recent['unknown_template_active']>=3 or (recent['unknown_template_startup']>=3 and not templates and now-self.started>60):
+            if self.decoder.missing_template_alert(now, self.started):
                 alerts.append(dict(id='missing-templates',severity='warning',message='Repeated data sets without templates in the last five minutes. Check periodic template refresh.'))
             if self.storage_error or recent['storage_errors']:
                 alerts.append(dict(id='storage',severity='error',message='Storage writes have failed. Check disk space and collector logs.'))
@@ -445,13 +480,28 @@ class Collector:
                 templates=templates,lastError=self.last_error,storageError=self.storage_error,retentionHours=self.retention,maxRecords=self.max_records,
                 networks=[str(n) for n in self.networks],sequenceMode=self.decoder.sequence_mode,alerts=alerts,summaryRetentionDays=30)
 
+    def diagram_context(self, result):
+        """Supply the sidebar and Transit hint for the diagram's exact receipt window."""
+        recent=self.store.recent_endpoints(result['start'],result['end'])
+        if self.enricher:
+            # Keep asynchronous lookups active even if Overview is never opened.
+            addresses=[ip for row in recent for ip in (row['src'],row['dst'])]
+            for group in result.get('rows',[]):
+                addresses.extend(star['ip'] for star in group['stars'] if 'ip' in star)
+            for path in result.get('paths',[]):
+                if path['device']:
+                    addresses.append(path['device'])
+                if path['network'] and not path['network'].startswith('AS'):
+                    addresses.append(path['network'])
+            self.enricher.snapshot(addresses)
+        health=self.health()
+        return dict(exporter=dict(status=health['status'],port=health['port']),
+                    hasTransit=any(row['direction']=='Transit' for row in recent))
+
     def snapshot(self, minutes=60, params=None):
         params=dict(params or {})
         params.setdefault('minutes',minutes)
-        result=self.store.summary(params)
-        # Freeze the receipt window before enrichment and secondary queries.
-        start,end=result['start'],result['end']
-        params.update(start=start,end=end)
+        result=self.store.overview(params,self.intelligence())
         result['exporter']=self.health()
         if self.enricher:
             addresses=[ip for r in result['flows'] for ip in (r['src'],r['dst'])]
@@ -460,10 +510,6 @@ class Collector:
             result['enrichment']=self.enricher.snapshot(addresses)
             result['enrichmentStatus']=self.enricher.status()
         else: result['enrichment']={}
-        result['destinationAsns']=self.store.asn_ranking(params,self.intelligence())
-        if str(params.get('compare','0'))=='1':
-            previous=self.store.summary({'start':start-(end-start),'end':start})
-            result['previous']=dict(totals=previous['totals'],series=previous['series'],start=previous['start'],end=previous['end'])
         return result
 
 

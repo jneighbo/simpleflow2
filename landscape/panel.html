@@ -1,0 +1,12 @@
+<nav>
+ <div class="switch" role="group" aria-label="Ridge height"><button id="linear">Linear</button><button id="log">Log</button></div>
+ <div class="legend row"><span class="in">↓ Downloads · base</span><span class="out">↑ Uploads · top</span></div>
+</nav>
+<section><div class="field"><div id="stage">
+<canvas id="relief" aria-label="Three-dimensional traffic timeline. Select a network by its name and choose a slice below."></canvas>
+<div class="spread hud"><small><span id="height"></span><strong id="key"></strong></small><small id="shown"></small></div>
+<div id="camera"><button id="angle">Compare</button><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="reset">Reset</button></div>
+<div id="labels"></div><p id="empty" hidden>No internet traffic in this range. Try a longer time range.</p></div>
+<div id="controls"><div class="rail"><button id="play">▶ Play</button><div id="track"><input id="range" type="range" min="0" max="14" step="1" value="9" aria-label="Time slice"></div></div><div id="timeline" class="spread"><span id="first"></span><span id="time"></span><span id="last"></span></div></div></div>
+<aside><div id="details"></div><div><div id="rank" class="spread"><small>Network</small><small>Total</small><small>Slice</small></div><div id="scale"></div><div id="networks"></div></div><p id="scope"></p></aside></section>
+<footer>Drag to rotate · Scroll to zoom · Select a ridge or move the gold slice · Bars always use a linear scale</footer>

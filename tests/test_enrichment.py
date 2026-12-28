@@ -34,6 +34,34 @@ class EnrichmentTests(unittest.TestCase):
         self.assertEqual(self.calls.count(('as-overview', 'AS15169')), 1)
         self.assertEqual(self.e.status()['pending'], 0)
 
+    def test_holder_retry_is_independent_of_routing_cache(self):
+        def fail_name(endpoint,resource):
+            if endpoint == 'as-overview':
+                raise TimeoutError('lookup timed out')
+            return {'asns':[399358],'prefix':'8.8.8.0/24'}
+        self.e.api_lookup=fail_name
+        self.e.rdns=False
+        peers=['8.8.8.8','8.8.8.9']
+        for peer in peers:
+            self.e._lookup('bgp',peer)
+        def holder(result):
+            return result[peers[0]]['asns'][0]['holder']
+        self.assertIsNone(holder(self.e.snapshot(peers)))
+        self.assertFalse(self.e.pending)
+        with self.e.db:
+            self.e.db.execute("UPDATE cache SET expires=0 WHERE kind='holder'")
+        self.assertIsNone(holder(self.e.cached_entries()))
+        self.assertFalse(self.e.pending)
+        self.e.snapshot(peers)
+        self.e.snapshot(peers)
+        self.assertEqual(self.e.jobs['holder'].qsize(),1)
+        self.assertEqual(self.e.pending,{('holder','399358')})
+        self.e.api_lookup=lambda endpoint,resource: self.calls.append((endpoint,resource)) or {'holder':'Anthropic, PBC'}
+        self.e._lookup('holder',self.e.jobs['holder'].get_nowait())
+        self.assertEqual(holder(self.e.snapshot(peers)),'Anthropic, PBC')
+        self.assertEqual(holder(self.e.cached_entries()),'Anthropic, PBC')
+        self.assertEqual(self.calls,[('as-overview','AS399358')])
+
     def test_private_and_special_never_sent_to_provider(self):
         addresses = ['192.168.1.2', '10.0.0.1', '127.0.0.1', '100.64.0.1', '224.0.0.1', '192.0.2.1', 'fc00::1', 'fe80::1', 'ff02::1', '::']
         result = self.e.snapshot(addresses)

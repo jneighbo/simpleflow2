@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080d1a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:">
+<title>Map · SimpleFlow</title>
+<!--styles-->
+</head>
+<body>
+<header>
+ <div class="brand"><svg width="34" height="32" viewBox="0 0 34 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M3 13Q8 4 16 13T31 12M3 21Q8 12 16 21T31 20"/></svg>SimpleFlow</div>
+ <span class="section">Network observatory</span>
+ <span class="badge"><i></i>Simulated data</span>
+</header>
+<main>
+ <div class="intro">
+  <div><h1>Map</h1><p>Each constellation is an autonomous system. Each star is an endpoint.</p></div>
+  <div class="legend"><span class="down">↓ <b>Download</b></span><span class="up">↑ <b>Upload</b></span><span class="path">Arc width shows traffic rate</span></div>
+ </div>
+ <div class="dashboard">
+  <section class="observatory">
+   <div id="sky">
+    <canvas id="space" aria-label="3D latency map. Drag to orbit or select a network or star. Use the network list and star picker for keyboard access."></canvas>
+    <div id="tags"></div>
+    <div class="hud"><strong>Round-trip latency</strong><span>Distance from Home · ms</span></div>
+    <div class="tools">
+     <button id="minus" title="Zoom out" aria-label="Zoom out">−</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button>
+     <button id="reset" title="Reset camera" aria-label="Reset camera"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 8a7 7 0 1 1 1 7M3 3v5h5"/></svg></button>
+    </div>
+    <div class="hint">Drag to orbit · Scroll to zoom · Select a star</div>
+    <div id="tooltip" hidden></div>
+   </div>
+   <div id="unknown">
+    <div><b>Unknown Region</b><p>No latency samples</p></div>
+    <div id="unmeasured"></div>
+   </div>
+   <div class="transport">
+    <button id="play" aria-label="Play replay"></button>
+    <div class="scrub">
+     <canvas id="history" aria-hidden="true"></canvas>
+     <input id="seek" type="range" min="0" max="900" step="1" aria-label="Replay time">
+     <div class="ticks"><span>00:00</span><span>05:00</span><span>10:00</span><span>15:00</span></div>
+    </div>
+    <output id="time"></output>
+    <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="5">5×</option><option value="10" selected>10×</option><option value="30">30×</option></select>
+   </div>
+  </section>
+  <aside>
+   <div class="inspection">
+    <div class="row"><small>Selected network</small><button id="solo" aria-pressed="false">Isolate</button></div>
+    <div class="identity"><h2 id="name"></h2><span id="asn"></span></div>
+    <div id="picker" role="group" aria-label="Explore individual stars"></div>
+    <div class="stats">
+     <div><p>Median latency</p><strong id="latency"></strong></div>
+     <div><p>Traffic rate</p><strong id="rate"></strong></div>
+    </div>
+    <div class="split"><i></i><i></i></div>
+    <div class="row values"><span class="down" id="download"></span><span class="up" id="upload"></span></div>
+    <canvas id="activity" aria-label="Selected traffic for the full simulated replay"></canvas>
+    <div class="row chartmeta"><span>15-minute replay</span><span id="peak"></span></div>
+   </div>
+   <div class="roster">
+    <div class="row"><h3>Networks</h3><span id="count"></span></div>
+    <div class="columns"><small>Origin</small><small>Latency</small><small>Mbps</small></div>
+    <div id="networks"></div>
+   </div>
+  </aside>
+ </div>
+ <footer>Simulated traffic and round-trip times only. Positions use a five-sample rolling median with smooth transitions. Unknown stars have no assigned distance.</footer>
+</main>
+<!--script-->
+</body></html>

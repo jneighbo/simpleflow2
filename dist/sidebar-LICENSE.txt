@@ -1,0 +1,103 @@
+SimpleFlow sidebar icons
+========================
+
+SimpleFlow packages these SVGs as symbols in sidebar-icons.svg and uses
+currentColor to match the active theme. This includes the LAN icon from
+Material Design Icons. The links below identify the original artwork.
+
+Overview — Iconoir / regular/home-simple-door
+https://github.com/iconoir-icons/iconoir/blob/main/icons/regular/home-simple-door.svg
+
+Sankey — Tabler / outline/chart-sankey
+https://github.com/tabler/tabler-icons/blob/main/icons/outline/chart-sankey.svg
+
+Map — Phosphor / regular/graph
+https://github.com/phosphor-icons/core/blob/main/assets/regular/graph.svg
+
+Flow explorer — Tabler / outline/list-search
+https://github.com/tabler/tabler-icons/blob/main/icons/outline/list-search.svg
+
+Endpoints — Iconoir / regular/ip-address-tag
+https://github.com/iconoir-icons/iconoir/blob/main/icons/regular/ip-address-tag.svg
+
+History — Tabler / outline/history
+https://github.com/tabler/tabler-icons/blob/main/icons/outline/history.svg
+
+Interfaces — Material Design Icons (Pictogrammers) / lan
+https://github.com/Templarian/MaterialDesign-SVG/blob/master/svg/lan.svg
+
+Exporter — Iconoir / regular/database-export
+https://github.com/iconoir-icons/iconoir/blob/main/icons/regular/database-export.svg
+
+Diagnostics — Heroicons / outline/wrench-screwdriver
+https://github.com/tailwindlabs/heroicons/blob/master/src/24/outline/wrench-screwdriver.svg
+
+Collector guide — Tabler / outline/book-2
+https://github.com/tabler/tabler-icons/blob/main/icons/outline/book-2.svg
+
+MIT License
+===========
+
+The following notices and terms apply to the icons from these four collections.
+
+Iconoir — Copyright (c) 2021 Luca Burgio
+Tabler — Copyright (c) 2020-2026 Paweł Kuna
+Phosphor — Copyright (c) 2023 Phosphor Icons
+Heroicons — Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Material Design Icons
+=====================
+
+The LAN icon uses the Apache License 2.0. The full license terms are
+bundled alongside this file in carbon-LICENSE.txt. The IBM copyright
+notice in that file applies to the Carbon artwork only.
+
+https://github.com/Templarian/MaterialDesign-SVG/blob/master/LICENSE
+
+Pictogrammers Free License
+--------------------------
+
+This icon collection is released as free, open source, and GPL friendly by
+the [Pictogrammers](http://pictogrammers.com/) icon group. You may use it
+for commercial projects, open source projects, or anything really.
+
+# Icons: Apache 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+Some of the icons are redistributed under the Apache 2.0 license. All other
+icons are either redistributed under their respective licenses or are
+distributed under the Apache 2.0 license.
+
+# Fonts: Apache 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+All web and desktop fonts are distributed under the Apache 2.0 license. Web
+and desktop fonts contain some icons that are redistributed under the Apache
+2.0 license. All other icons are either redistributed under their respective
+licenses or are distributed under the Apache 2.0 license.
+
+# Code: MIT (https://opensource.org/licenses/MIT)
+The MIT license applies to all non-font and non-icon files.
+
+IBM Carbon
+==========
+
+SimpleFlow retains the menu, workspace, expand, and collapse icons from
+@carbon/icons 11.91.0. Copyright 2015 IBM Corp. The Apache License 2.0
+is provided in carbon-LICENSE.txt.
+
+https://github.com/carbon-design-system/carbon/tree/main/packages/icons

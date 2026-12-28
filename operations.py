@@ -22,7 +22,7 @@ def parse_args(root,argv=None):
     pre=argparse.ArgumentParser(add_help=False);pre.add_argument('--config')
     initial,_=pre.parse_known_args(argv)
     defaults=dict(exporter='127.0.0.1',name='edge-router-01',networks='10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
-        udp_host='0.0.0.0',udp_port=2055,http_host='127.0.0.1',http_port=8080,db=str(root/'.data/flows.sqlite3'),
+        udp_host='0.0.0.0',udp_port=2055,http_host='127.0.0.1',http_port=8080,http_allow='',db=str(root/'.data/flows.sqlite3'),
         retention_hours=24,max_records=250000,sequence_mode='standard',silence_seconds=120,queue_size=4096,
         demo=False,no_rdns=False,no_asn=False,alert_log=str(root/'.data/alerts.jsonl'))
     if initial.config:
@@ -34,7 +34,7 @@ def parse_args(root,argv=None):
             if type(value) is not expected: raise ValueError(f'Invalid type for {key}: expected {expected.__name__}')
         defaults.update(config)
     p=argparse.ArgumentParser(description=__doc__,parents=[pre])
-    for key in ('exporter','name','networks','udp_host','http_host','db','alert_log'):
+    for key in ('exporter','name','networks','udp_host','http_host','http_allow','db','alert_log'):
         p.add_argument('--'+key.replace('_','-'),default=defaults[key])
     for key in ('udp_port','http_port','retention_hours','max_records','silence_seconds','queue_size'):
         p.add_argument('--'+key.replace('_','-'),type=int,default=defaults[key])
@@ -45,6 +45,7 @@ def parse_args(root,argv=None):
     p.add_argument('--asn',dest='no_asn',action='store_false')
     args=p.parse_args(argv)
     ipaddress.IPv4Address(args.exporter)
+    if args.http_allow:ipaddress.IPv4Network(args.http_allow)
     for n in args.networks.split(','): ipaddress.ip_network(n.strip())
     if not 1<=args.retention_hours<=720:p.error('retention-hours must be 1–720')
     if not 1000<=args.max_records<=10000000:p.error('max-records must be 1,000–10,000,000')
@@ -54,6 +55,16 @@ def parse_args(root,argv=None):
     for port in (args.udp_port,args.http_port):
         if not 1<=port<=65535:p.error('ports must be 1–65535')
     return args
+
+
+class SimpleFlowHTTPServer(ThreadingHTTPServer):
+    """Check the TCP peer before starting a handler for either the UI or API."""
+    def __init__(self,args,handler):
+        self.allowed=ipaddress.IPv4Network(args.http_allow) if args.http_allow else None
+        super().__init__((args.http_host,args.http_port),handler)
+
+    def verify_request(self,request,client_address):
+        return self.allowed is None or ipaddress.IPv4Address(client_address[0]) in self.allowed
 
 
 def make_handler(collector,root,demo=False):
@@ -92,8 +103,14 @@ def make_handler(collector,root,demo=False):
                             if len(cache)>32:cache.clear()
                             cache[key]=(time.monotonic(),result)
                     return self.json(result)
-                if parsed.path=='/api/sankey':
-                    return self.json(collector.store.sankey(params,collector.intelligence()))
+                if parsed.path in ('/api/constellations','/api/sankey'):
+                    query=collector.store.sankey if parsed.path=='/api/sankey' else collector.store.constellations
+                    result=query(params,collector.intelligence())
+                    if params.get('includeContext')=='1':
+                        result['context']=collector.diagram_context(result)
+                    return self.json(result)
+                if parsed.path=='/api/landscape':
+                    return self.json(collector.store.landscape(params,collector.intelligence()))
                 if parsed.path=='/api/flows':
                     filters=('q','asn','destinationOrigin')
                     intel=collector.intelligence() if any(params.get(k) for k in filters) else {}
@@ -141,7 +158,7 @@ def run_collector(Collector,root):
     if args.demo:
         # The browser generates sample flows. Never open the live database,
         # start enrichment, or compete with the real collector for its UDP port.
-        with ThreadingHTTPServer((args.http_host,args.http_port),make_handler(None,root,True)) as server:
+        with SimpleFlowHTTPServer(args,make_handler(None,root,True)) as server:
             def stop_demo(*_):
                 threading.Thread(target=server.shutdown,daemon=True).start()
             signal.signal(signal.SIGINT,stop_demo)
@@ -196,7 +213,7 @@ def run_collector(Collector,root):
             for ident in active-current.keys():
                 alerts_logger.info(json.dumps(dict(time=time.time(),event='resolved',id=ident)))
             active=set(current)
-    server=ThreadingHTTPServer((args.http_host,args.http_port),make_handler(collector,root))
+    server=SimpleFlowHTTPServer(args,make_handler(collector,root))
     threads=[threading.Thread(target=fn,name=name,daemon=True) for fn,name in ((receive,'udp-receiver'),(write,'flow-writer'),(monitor,'health-monitor'))]
     for thread in threads:thread.start()
     def shutdown(*_):

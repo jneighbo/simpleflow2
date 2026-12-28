@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"build":"esbuild scene.js --bundle --format=esm --loader:.html=text --loader:.css=text --minify --outfile=../dist/landscape.js"},"devDependencies":{"three":"0.180.0","esbuild":"0.28.2"}}

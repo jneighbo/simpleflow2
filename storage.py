@@ -5,6 +5,8 @@ from contextlib import contextmanager
 import csv
 import io
 import ipaddress
+import hashlib
+import secrets
 import json
 import sqlite3
 import time
@@ -36,13 +38,29 @@ def metadata(r):
     return (r.get('srcPort',0),r.get('dstPort',0),r.get('flags',0),r.get('direction','Unclassified'),
             r.get('application','Other'),r.get('flowRecordId'),r.get('srcAs',0),r.get('dstAs',0))
 
+def reserve_flow_ids(db, count):
+    """Reserve IDs in the same write transaction as the records and retention cleanup."""
+    # UPDATE takes the writer lock before we read the counter. Include any rows
+    # added by an older writer, even on an empty batch that can expire all rows.
+    updated=db.execute("""
+        UPDATE storage_meta
+        SET value=MAX(CAST(value AS INTEGER),COALESCE((SELECT MAX(id) FROM flows),0))+?
+        WHERE key='last_flow_id' AND value=CAST(CAST(value AS INTEGER) AS TEXT)
+    """,(count,))
+    if updated.rowcount!=1:
+        raise sqlite3.IntegrityError('Missing or invalid flow ID counter')
+    last=db.execute("SELECT CAST(value AS INTEGER) FROM storage_meta WHERE key='last_flow_id'").fetchone()[0]
+    if last >= 1 << 53:
+        raise sqlite3.DataError('Flow ID exceeds the browser safe integer range')
+    return range(last-count+1,last+1)
+
 # TOTAL keeps aggregate bytes and packets available when a sum exceeds
 # SQLite's signed integer range. Raw flows and their CSV keep exact counters.
 def initialize(db):
     db.execute('PRAGMA journal_mode=WAL')
     db.execute('PRAGMA busy_timeout=5000')
-    db.execute('CREATE TABLE IF NOT EXISTS flows (id INTEGER PRIMARY KEY, received REAL, bytes INTEGER, packets INTEGER, protocol TEXT, src TEXT, dst TEXT, data TEXT)')
     existing={r[1] for r in db.execute('PRAGMA table_info(flows)')}
+    db.execute('CREATE TABLE IF NOT EXISTS flows (id INTEGER PRIMARY KEY, received REAL, bytes INTEGER, packets INTEGER, protocol TEXT, src TEXT, dst TEXT, data TEXT)')
     for name,kind in COLUMNS.items():
         if name not in existing:
             db.execute(f'ALTER TABLE flows ADD COLUMN {name} {kind}')
@@ -58,6 +76,11 @@ def initialize(db):
         db.execute(f'CREATE INDEX IF NOT EXISTS flows_{name} ON flows({columns})')
     db.execute('CREATE TABLE IF NOT EXISTS rollups (bucket INTEGER, direction TEXT, protocol TEXT, bytes INTEGER, packets INTEGER, flows INTEGER, PRIMARY KEY(bucket,direction,protocol))')
     db.execute('CREATE TABLE IF NOT EXISTS storage_meta (key TEXT PRIMARY KEY, value TEXT)')
+    # Legacy databases have no record of already expired IDs. Start new IDs
+    # above the practical legacy range without renumbering rows or rebuilding
+    # the table. Fresh databases still start at 1. Restarts keep the counter.
+    db.execute("INSERT OR IGNORE INTO storage_meta VALUES ('last_flow_id',?)",(1 << 48 if existing else 0,))
+    reserve_flow_ids(db,0)
     if not db.execute("SELECT 1 FROM storage_meta WHERE key='rollups_initialized'").fetchone():
         db.execute("INSERT OR REPLACE INTO rollups SELECT CAST(received/300 AS INTEGER)*300,direction,protocol,TOTAL(bytes),TOTAL(packets),COUNT(*) FROM flows GROUP BY 1,2,3")
         db.execute("INSERT INTO storage_meta VALUES ('rollups_initialized','1')")
@@ -66,6 +89,7 @@ def initialize(db):
 class FlowStore:
     def __init__(self,path):
         self.path=str(path)
+        self._star_key=secrets.token_bytes(16)
 
     @contextmanager
     def connect(self):
@@ -176,10 +200,34 @@ class FlowStore:
                     writer.writerow([cell(r.get(f)) for f in FIELDS])
                 yield buffer.getvalue().encode();buffer.seek(0);buffer.truncate(0)
 
-    def summary(self,params):
+    @contextmanager
+    def read_snapshot(self,reader=None):
+        """Allow related reports to share the same SQLite snapshot during ingestion."""
+        if reader is not None:
+            yield reader
+            return
         with self.connect() as db:
             db.execute('BEGIN')
-            where,values,start,end=self.selection(db,params)
+            yield db
+
+    def overview(self,params,intel):
+        # A queued record can commit after the first SELECT with a receipt time
+        # earlier than end. All panels must see the same set of committed rows.
+        with self.read_snapshot() as db:
+            result=self.summary(params,reader=db,intel=intel)
+            start,end=result['start'],result['end']
+            window={**params,'start':start,'end':end}
+            result['destinationAsns']=self.asn_ranking(window,intel,reader=db)
+            if str(params.get('compare','0'))=='1':
+                previous=self.summary({**params,'start':start-(end-start),'end':start},
+                                      reader=db,intel=intel)
+                result['previous']=dict(totals=previous['totals'],series=previous['series'],
+                                        start=previous['start'],end=previous['end'])
+            return result
+
+    def summary(self,params,*,reader=None,intel=None):
+        with self.read_snapshot(reader) as db:
+            where,values,start,end=self.selection(db,params,intel)
             width=(end-start)/48
             t=db.execute(f'SELECT COUNT(*) flows,TOTAL(bytes) bytes,TOTAL(packets) packets,COUNT(DISTINCT src) sources,COUNT(DISTINCT COALESCE(flow_key,CAST(id AS TEXT))) exports,MIN(received) oldest FROM flows WHERE {where}',values).fetchone()
             series=[dict(time=(start+i*width)*1000,ingress=0,egress=0,internal=0,flows=0) for i in range(48)]
@@ -223,6 +271,105 @@ class FlowStore:
                     GROUP BY 1 ORDER BY bytes DESC,name LIMIT 25""",[ip,*values])
                 result.update(ip=ip,endpoint=dict(totals),peers=[dict(r) for r in peers])
             return result
+
+    def recent_endpoints(self,start,end):
+        """Same recent sample as summary(), without parsing records or ranking traffic."""
+        with self.connect() as db:
+            return db.execute("""
+                SELECT src,dst,direction FROM flows WHERE received>=? AND received<?
+                ORDER BY received DESC,id DESC LIMIT 50
+            """,(start,end)).fetchall()
+
+    def constellations(self,params,intel):
+        """Rank origins and their external endpoints before building bounded time series."""
+        start,end=self.window(params)
+        width=(end-start)/60
+        peer="CASE WHEN direction='Ingress' THEN src ELSE dst END"
+        where="received>=? AND received<? AND bytes>0 AND direction IN ('Ingress','Egress')"
+        groups={}
+        by_peer={}
+        used=volume=0
+        with self.connect() as db:
+            db.execute('BEGIN')
+            for address,size,count in db.execute(f"""
+                    SELECT {peer},TOTAL(bytes),COUNT(*) FROM flows WHERE {where} GROUP BY 1
+                    """,(start,end)):
+                origins={a['asn']:a.get('holder') or '' for a in intel.get(address,{}).get('asns',[])}
+                ids=tuple(sorted(origins))
+                if ids not in groups:
+                    groups[ids]=dict(key=' / '.join(f'AS{n}' for n in ids) or 'Unresolved',
+                                     bytes=0,holders={},peers={})
+                group=by_peer[address]=groups[ids]
+                for n in ids:
+                    if not group['holders'].get(n):
+                        group['holders'][n]=origins[n]
+                group['peers'][address]=size
+                group['bytes']+=size
+                used+=count
+                volume+=size
+            top=sorted(groups.values(),key=lambda g:(-g['bytes'],g['key']))[:6]
+            stars={}
+            for group in top:
+                peers=group.pop('peers')
+                group.update(holders=list(group['holders'].items()),peerCount=len(peers),stars=[],
+                             bins=[dict(up=0,down=0) for _ in range(60)])
+                for address in sorted(peers,key=lambda ip:(-peers[ip],ip))[:6]:
+                    # Keep stable selection even when a PTR record appears later.
+                    token=hashlib.blake2s(address.encode(),key=self._star_key,digest_size=12).hexdigest()
+                    star=stars[address]=dict(id=token,bytes=peers[address],bins=[dict(up=0,down=0) for _ in range(60)])
+                    if params.get('includePeers')=='1':
+                        star['ip']=address
+                        info=intel.get(address,{})
+                        if info.get('dnsStatus')=='resolved' and not info.get('dnsStale') and info.get('hostname'):
+                            star['hostname']=info['hostname']
+                    group['stars'].append(star)
+            if top:
+                for address,index,direction,size in db.execute(f"""
+                        SELECT {peer},MIN(59,CAST((received-?)/? AS INTEGER)),direction,TOTAL(bytes)
+                        FROM flows WHERE {where} GROUP BY 1,2,3
+                        """,(start,width,start,end)):
+                    group=by_peer[address]
+                    if 'bins' not in group:
+                        continue
+                    side='down' if direction=='Ingress' else 'up'
+                    group['bins'][index][side]+=size
+                    if address in stars:
+                        stars[address]['bins'][index][side]+=size
+        return dict(start=start,end=end,count=len(groups),used=used,volume=volume,rows=top)
+
+    def landscape(self,params,intel):
+        """Rank Internet origins by bytes across 15 equal receipt-time slices."""
+        start,end=self.window(params)
+        width=(end-start)/15
+        networks={}
+        used=volume=0
+        with self.connect() as db:
+            rows=db.execute("""
+                SELECT MIN(14,CAST((received-?)/? AS INTEGER)), direction,
+                       CASE WHEN direction='Ingress' THEN src ELSE dst END,
+                       TOTAL(bytes), COUNT(*)
+                FROM flows WHERE received>=? AND received<? AND bytes>0
+                       AND direction IN ('Ingress','Egress')
+                GROUP BY 1,2,3
+            """,(start,width,start,end))
+            for index,direction,peer,size,count in rows:
+                origins={a['asn']:a.get('holder') or '' for a in intel.get(peer,{}).get('asns',[])}
+                ids=tuple(sorted(origins))
+                if ids not in networks:
+                    networks[ids]=dict(key=' / '.join(f'AS{n}' for n in ids) or 'Unresolved',
+                                       holders={},bytes=0,bins=[dict(up=0,down=0) for _ in range(15)])
+                group=networks[ids]
+                for n in ids:
+                    if not group['holders'].get(n):
+                        group['holders'][n]=origins[n]
+                group['bins'][index]['down' if direction=='Ingress' else 'up']+=size
+                group['bytes']+=size
+                used+=count
+                volume+=size
+        top=sorted(networks.values(),key=lambda g:(-g['bytes'],g['key']))[:6]
+        for group in top:
+            group['holders']=list(group['holders'].items())
+        return dict(start=start,end=end,rows=top,count=len(networks),used=used,volume=volume)
 
     def sankey(self,params,intel):
         """Keep complete device/service/network paths within a six-node budget per column."""
@@ -294,8 +441,8 @@ class FlowStore:
         buckets=[dict(by_time.get(t,dict(time=t,bytes=0,packets=0,flows=0)),observed=t in by_time) for t in range(last-(days*24-1)*3600,last+1,3600)]
         return dict(buckets=buckets,days=days,resolution='hour',scope='Summary counters only; raw-flow retention is configured separately.')
 
-    def asn_ranking(self,params,intel):
-        with self.connect() as db:
+    def asn_ranking(self,params,intel,*,reader=None):
+        with self.read_snapshot(reader) as db:
             where,values,_,_=self.selection(db,params,intel)
             groups={}
             for row in db.execute(f'SELECT dst,TOTAL(bytes) bytes,COUNT(*) flows FROM flows WHERE {where} GROUP BY dst',values):

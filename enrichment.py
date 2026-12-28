@@ -33,7 +33,7 @@ class Enricher:
         self.stop = threading.Event()
         self.next_request = 0
         self.pending = set()
-        self.jobs = {kind: queue.Queue(maxsize=256) for kind in ("dns", "bgp")}
+        self.jobs = {kind: queue.Queue(maxsize=256) for kind in ("dns", "bgp", "holder")}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS cache (kind TEXT, key TEXT, value TEXT, expires REAL, updated REAL, PRIMARY KEY(kind,key))")
@@ -45,9 +45,9 @@ class Enricher:
         self.closed = False
         if start_workers:
             # A slow OS resolver cannot occupy the independent HTTP workers.
-            for kind, enabled in (("dns", rdns), ("bgp", asn)):
+            for kind, enabled in (("dns", rdns), ("bgp", asn), ("holder", asn)):
                 if enabled:
-                    for index in range(2):
+                    for index in range(1 if kind == "holder" else 2):
                         thread = threading.Thread(target=self._worker, args=(kind,), name=f"enrichment-{kind}-{index}", daemon=True)
                         thread.start()
                         self.workers.append(thread)
@@ -108,6 +108,19 @@ class Enricher:
             except queue.Full:
                 pass  # Try again on the next dashboard refresh.
 
+    def _fill_holders(self, value, *, refresh=False):
+        """A failed name lookup expires earlier than its cached routing result."""
+        for origin in value.get("asns", []):
+            if origin.get("holder"):
+                continue
+            key = str(origin["asn"])
+            cached = self._cached("holder", key)
+            if cached and cached[1] > time.time():
+                origin["holder"] = cached[0].get("holder")
+            elif refresh:
+                # Coalesce across peers, using only the ASN for the retry.
+                self._schedule("holder", key)
+
     def snapshot(self, addresses):
         result = {}
         for address in dict.fromkeys(addresses):
@@ -127,6 +140,8 @@ class Enricher:
                 cached = self._cached(kind, address)
                 if cached:
                     value, expires, updated = cached
+                    if kind == "bgp":
+                        self._fill_holders(value, refresh=expires > time.time())
                     entry.update({k: v for k, v in value.items() if k not in ("status", "error")})
                     entry[status_key] = value["status"]
                     entry[kind+"Updated"] = updated
@@ -155,6 +170,9 @@ class Enricher:
 
     def _lookup(self, kind, address):
         try:
+            if kind == "holder":
+                self._holder(int(address))
+                return
             if kind == "dns":
                 try:
                     hostname = self.ptr_lookup(address)[0].rstrip(".")[:253]
@@ -208,8 +226,8 @@ class Enricher:
                 return cached[0].get("holder")
             try:
                 holder = self.api_lookup("as-overview", f"AS{asn}").get("holder")
-                holder = str(holder)[:300] if holder else None
-                self._save("holder", str(asn), {"holder": holder}, 86400)
+                holder = (str(holder).strip()[:300] or None) if holder else None
+                self._save("holder", str(asn), {"holder": holder}, 86400 if holder else 120)
                 return holder
             except Exception:
                 # A holder-label failure does not discard a valid routing ASN.
@@ -245,6 +263,8 @@ class Enricher:
             value=self._cache_value(kind,raw)
             if value is None:
                 continue
+            if kind == 'bgp':
+                self._fill_holders(value)
             entry=result.setdefault(address,{})
             entry.update({k:v for k,v in value.items() if k not in ('status','error')})
             entry['dnsStatus' if kind=='dns' else 'bgpStatus']=value.get('status')

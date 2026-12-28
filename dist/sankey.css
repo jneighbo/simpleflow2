@@ -10,8 +10,20 @@
 .sankey-total>span{color:var(--muted);font-size:.75rem}
 .sankey-panel .segmented{flex-wrap:wrap;max-width:100%}
 .sankey-panel .segmented button{font-size:.6875rem;padding:.45em .85em}
+.sankey-legend{
+ display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;
+ margin:0 20px 1rem;font-size:.75rem;color:var(--ink)
+}
+.sankey-legend strong{font-weight:600}
+.sankey-legend span{display:flex;align-items:center;gap:.4em;min-width:0;overflow-wrap:anywhere}
+.sankey-legend span::before{
+ content:"";flex:none;width:.85em;height:.85em;border-radius:.2em;background:var(--service-color)
+}
 .sankey-hint{display:none;margin:0 16px .75rem;color:var(--muted);font-size:.6875rem}
-@container (max-width:42.5rem){.sankey-hint{display:block}}
+@container (max-width:42.5rem){
+ .sankey-legend strong{flex-basis:100%}
+ .sankey-hint{display:block}
+}
 .sankey-scroll{overflow-x:auto;padding:0 20px 14px}
 .sankey-scroll:focus-visible{outline:2px solid var(--green);outline-offset:-3px}
 .sankey-grid{
@@ -55,6 +67,7 @@
 .sankey-table small{display:block;color:var(--muted);font-family:var(--mono);margin-top:3px}
 @media(max-width:650px){
  .sankey-scroll{padding-inline:12px}
+ .sankey-legend,.sankey-hint{margin-inline:12px}
  .sankey-panel .segmented button{padding:.5em .6em}
 }
 @media(forced-colors:active){

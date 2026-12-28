@@ -9,7 +9,7 @@ let requestSerial=0, pendingRequest=null, filterTimer, brushStart=null;
 function investigationDefaults(){
  return {...filterDefaults,...rangeDefaults,compare:false,ignoreUnknownLocal:true,endpoint:'',conversationId:null,
   flowResult:null,endpointResult:null,endpointList:null,conversation:null,history:null,viewError:null,pageSize:50,anchor:null,savedName:'',
-  sankey:null,sankeyDirection:'all',sankeyFocus:null,sankeyTable:false};
+  mapData:null,sankey:null,sankeyDirection:'all',sankeyFocus:null,sankeyTable:false};
 }
 function windowParams(){return {minutes:state.minutes,...(state.start!=null&&state.end!=null?{start:state.start,end:state.end}:{})};}
 // Keep drill-down queries and CSV on the window used to draw the data.
@@ -17,15 +17,27 @@ function resultWindow(){
  if(state.start!=null||state.data?.start==null)return windowParams();
  return {start:state.data.start,end:state.data.end};
 }
-function flowParams(){
+function flowScope(){
  return {...resultWindow(),q:state.search,protocol:state.protocol,direction:state.direction,application:state.application,
-  cidr:state.cidr,asn:state.asn,port:state.port,flags:state.flags,endpoint:state.flowEndpoint,destinationOrigin:state.destinationOrigin,
-  sort:state.sort,order:state.order<0?'desc':'asc',limit:state.pageSize,offset:state.page*state.pageSize,...state.anchor};
+  cidr:state.cidr,asn:state.asn,port:state.port,flags:state.flags,endpoint:state.flowEndpoint,destinationOrigin:state.destinationOrigin};
+}
+function flowParams(scope=flowScope()){
+ // maxId belongs to the matching rows, not the whole table. An edited filter
+ // must not inherit the previous result's ceiling, even before Apply is clicked.
+ const bounds=state.anchor?.key===paramsString(scope)?state.anchor.bounds:null;
+ return {...scope,sort:state.sort,order:state.order<0?'desc':'asc',
+  limit:state.pageSize,offset:state.page*state.pageSize,...bounds};
 }
 function paramsString(params){return new URLSearchParams(Object.entries(params).filter(([,v])=>v!==''&&v!=null)).toString();}
 async function api(path,params={}){
  const r=await fetch(`/api/${path}?${paramsString(params)}`,{cache:'no-store',signal:AbortSignal.timeout(20000)});
- if(path==='snapshot'&&(r.status===404||(r.ok&&!r.redirected&&r.headers.get('content-type')?.startsWith('text/html')))){
+ if((path==='snapshot'||params.includeContext)&&(r.status===404||(r.ok&&!r.redirected&&r.headers.get('content-type')?.startsWith('text/html')))){
+  // A missing diagram alone isn't proof this is a static demo site.
+  if(params.includeContext){
+   const probe=await api('snapshot',{minutes:1});
+   if(probe.mode==='demo')return probe;
+   throw new Error('Diagram API unavailable');
+  }
   const error=new Error('Collector API unavailable');
   error.noCollectorAPI=true;
   throw error;
@@ -38,12 +50,29 @@ async function api(path,params={}){
  }
  return data;
 }
+function diagramView(){return state.view==='map'||state.view==='sankey';}
+function requestPage(params){
+ if(state.view==='map')return api('constellations',{...params,includePeers:1,includeContext:1});
+ if(state.view==='sankey')return api('sankey',{...params,direction:state.sankeyDirection,includeContext:1});
+ return api('snapshot',{...params,compare:state.view==='overview'&&state.compare?'1':'0'});
+}
+function acceptDiagram(result){
+ const {start,end,context}=result;
+ const map=state.view==='map';
+ if(!context?.exporter||!(end>start)||!Array.isArray(map?result.rows:result.paths)){
+  throw new Error('Invalid diagram response');
+ }
+ if(map)state.mapData={...result,hasTransit:context.hasTransit};
+ else state.sankey=result;
+ // This window drives the timestamp and drill-downs. It has no Overview totals.
+ return {mode:'live',start,end,now:end*1000,minutes:(end-start)/60,exporter:context.exporter};
+}
 function mergeIntel(data){state.data.enrichment={...state.data.enrichment,...(data.enrichment||{})};}
 function resetInvestigation(){
  clearTimeout(filterTimer);
  ++requestSerial;
  state.page=0;
- state.anchor=state.flowResult=state.viewError=state.sankey=state.sankeyFocus=null;
+ state.mapData=state.anchor=state.flowResult=state.viewError=state.sankey=state.sankeyFocus=null;
  state.endpointResult=state.endpointList=state.conversation=state.history=null;
 }
 function savedViews(){
@@ -82,8 +111,9 @@ function restoreInvestigation(values){
  }
 }
 function readRoute(){
- const [view,query]=location.hash.slice(1).split('?');
- if(['overview','sankey','flows','endpoints','endpoint','conversation','history','interfaces','exporter','diagnostics'].includes(view))state.view=view;
+ const [requested,query]=location.hash.slice(1).split('?');
+ const view=['landscape','constellations'].includes(requested)?'map':requested;
+ if(['overview','sankey','map','flows','endpoints','endpoint','conversation','history','interfaces','exporter','diagnostics'].includes(view))state.view=view;
  const p=new URLSearchParams(query||'');
  restoreInvestigation(Object.fromEntries(p));
  const direction=p.get('sankeyDirection');
@@ -150,17 +180,21 @@ async function loadInvestigation(serial=requestSerial){
   }
   return;
  }
- if(state.view==='sankey'){
-  const {start,end}=state.data;
-  state.sankey=await read('sankey',{start,end,direction:state.sankeyDirection});
+ if(state.view==='flows'){
+  const scope=flowScope();
+  const result=await read('flows',flowParams(scope));
+  state.flowResult=result;
+  state.anchor={key:paramsString(scope),bounds:{start:result.start,end:result.end,maxId:result.maxId}};
+  mergeIntel(result);
  }
- if(state.view==='flows'){const result=await read('flows',flowParams());state.flowResult=result;state.anchor={start:result.start,end:result.end,maxId:result.maxId};mergeIntel(result);}
  if(state.view==='endpoints'){state.endpointList=await read('endpoints',{...resultWindow(),offset:state.page*state.pageSize,limit:state.pageSize});mergeIntel(state.endpointList);}
  if(state.view==='endpoint'){state.endpointResult=await read('endpoint',{...resultWindow(),ip:state.endpoint});mergeIntel(state.endpointResult);}
  if(state.view==='conversation'){state.conversation=await read('conversation',{id:state.conversationId});mergeIntel(state.conversation);}
  if(state.view==='history')state.history=await read('history',{days:30});
 }
 async function refreshInvestigation(){
+ // Switching direction must use the exact window of the displayed Sankey.
+ if(diagramView()&&!state.demo)return loadData(false,false,resultWindow());
  const serial=pendingRequest=++requestSerial;
  try{
   await loadInvestigation(serial);
@@ -201,7 +235,64 @@ function rankedList(title, rows, kind, {controls='', emptyMessage='No retained o
 function miniTimeline(rows,key='bytes'){const max=Math.max(1,...rows.map(r=>r[key]||0));return `<div class="history-bars" role="img" aria-label="Traffic volume timeline">${rows.map(r=>`<span title="${escapeHtml(new Date((r.time||0)*(r.time<1e12?1000:1)).toLocaleString())}: ${r.observed===false?'No recorded summary':bytes(r[key])}" style="height:${Math.max(1,(r[key]||0)/max*100)}%"></span>`).join('')}</div>`;}
 function endpointView(){const d=state.endpointResult;if(!d)return investigationError()||empty('Loading endpoint','Retrieving retained observations…');const e=d.endpoint||{};return `${investigationError()}<div class="endpoint-heading"><div><h2 class="mono">${escapeHtml(d.ip)}</h2>${endpointMeta(d.ip)}</div><button class="btn primary" data-endpoint-flows="${escapeHtml(d.ip)}">View all endpoint flows</button></div><div class="metrics">${metric('Sent',bytes(e.sent).split(' ')[0],bytes(e.sent).split(' ')[1],'arrowUp','Source endpoint counters',0)}${metric('Received',bytes(e.receivedBytes).split(' ')[0],bytes(e.receivedBytes).split(' ')[1],'arrowDown','Destination endpoint counters',1)}${metric('Flow directions',fmt(d.totals.flows),'','flows','Within the selected window',2,d.series.map(p=>p.flows))}<article class="metric"><div class="metric-label">Observed in retained window</div><p>${e.firstSeen?new Date(e.firstSeen*1000).toLocaleString():'No observations'}</p><p>${e.lastSeen?new Date(e.lastSeen*1000).toLocaleString():''}</p></article></div><section class="panel"><div class="panel-head"><h2>Endpoint traffic over time</h2></div>${miniTimeline(d.series.map(r=>({time:r.time,bytes:(r.ingress+r.egress+r.internal)*(d.minutes*60/48)/8})))}</section><div class="detail-grid investigation-grid">${rankedList('Peer endpoints',d.peers,'endpoint')}${rankedList('Services (port inferred)',d.applications,'application')}</div><section class="panel"><div class="panel-head"><h2>Endpoint intelligence</h2></div><div class="info-list">${endpointDetails('Selected',d.ip)}</div></section><section class="panel investigation-grid"><div class="panel-head"><h2>Recent endpoint flows</h2></div>${flowTable(d.flows,false)}</section>`;}
 function conversationView(){const d=state.conversation;if(!d)return investigationError()||empty('Conversation unavailable','This record may have expired from raw retention.');const rows=d.records,total=rows.reduce((s,r)=>s+r.bytes,0);return `${investigationError()}<div class="notice">${d.paired?(rows.length>1?'Paired directions from one bidirectional export.':'Only one direction of this bidirectional export remains retained.'):'One unidirectional export record.'} Periodic exports remain separate observations.</div><div class="detail-grid">${rows.map(r=>`<section class="panel"><div class="panel-head"><h2>${escapeHtml(r.biflowLeg||'Observed')} direction</h2><button class="panel-link" data-record-details="${r.id}">All fields</button></div><div class="info-list"><div class="flow-route"><button class="panel-link" data-endpoint="${escapeHtml(r.src)}">${escapeHtml(r.src)}<small>PORT ${r.srcPort}</small></button>${icon('arrow')}<button class="panel-link" data-endpoint="${escapeHtml(r.dst)}">${escapeHtml(r.dst)}<small>PORT ${r.dstPort}</small></button></div>${infoRow('Bytes',bytes(r.bytes))}${infoRow('Packets',fmt(r.packets))}${infoRow('Share of exported conversation',pct(r.bytes,total)+'%')}${infoRow('TCP flags',flagLabel(r.flags))}${infoRow('Protocol / service',r.protocol+' / '+r.application)}${infoRow('Exported duration',r.duration==null?'Not exported':r.duration+'s'+(r.durationScope?' · '+r.durationScope:''))}${infoRow('Received',new Date(r.received*1000).toLocaleString())}</div></section>`).join('')}</div>`;}
-function historyView(){const h=state.history;if(state.viewError)return investigationError();if(!h)return empty('Loading history','Reading hourly summary counters…');return `<section class="panel"><div class="panel-head"><div><h2>30-day traffic history</h2><p>Hourly totals from five-minute summaries. Summary history survives raw-flow expiry.</p></div></div>${miniTimeline(h.buckets)}<div class="table-foot"><span>${h.buckets.filter(r=>r.observed!==false).length} observed hourly buckets · ${bytes(h.buckets.reduce((s,r)=>s+r.bytes,0))}</span><span>${state.demo?'Simulated history':'Recorded since summary storage was enabled'}</span></div></section><div class="notice">Export history saves hourly totals. Individual flow details are available only while the raw records are retained.</div>`;}
+// Lay out each local day by clock hour, with both fall-back hours in the same cell.
+function historyCalendar(buckets){
+ const days=new Map();
+ const dayLabel=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
+ const hourLabel=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'long'});
+ const peak=Math.max(1,...buckets.map(r=>r.bytes));
+ const previous=document.querySelector('.history-hour:checked');
+ const selected=buckets.find(r=>String(r.time)===previous?.value&&!previous.hasAttribute('data-latest'))||buckets.at(-1);
+ let reading='',longestTime='';
+ for(const r of buckets){
+  const date=new Date(r.time*1000),day=dayLabel.format(date);
+  if(!days.has(day))days.set(day,Array(24).fill(''));
+  const hours=days.get(day),hour=date.getHours();
+  const summary=r.observed===false?'No recorded summary':r.bytes.toLocaleString('en-US')+' bytes';
+  const stamp=hourLabel.format(date);
+  if(stamp.length>longestTime.length)longestTime=stamp;
+  const title=escapeHtml(stamp+' · '+summary);
+  if(r===selected)reading=title;
+  const fill=r.observed===false?'class="history-hour missing"':`class="history-hour" style="--intensity:${Math.sqrt(r.bytes/peak)*100}%"`;
+  hours[hour]+=`<input type="radio" name="history-hour" id="history-${r.time}" value="${r.time}" ${fill} aria-label="${title}" title="${title}"${r===selected?' checked':''}${r===buckets.at(-1)?' data-latest':''}>`;
+ }
+ const labels=[0,6,12,18].map(hour=>`<span style="grid-column:span 6">${String(hour).padStart(2,'0')}</span>`).join('');
+ const rows=[...days].map(([date,hours])=>`<div class="history-row"><span>${date}</span>${hours.map(cell=>`<div>${cell}</div>`).join('')}</div>`).join('');
+ return `<div class="history-calendar">
+  <div class="history-key"><span>Low</span><i></i><span>High</span><i class="missing"></i><span>No summary</span></div>
+  <div class="history-row history-clock" aria-hidden="true"><span>Hour</span>${labels}</div>
+  <div role="radiogroup" aria-label="Hourly traffic by local date and time">${rows}</div>
+  <div class="history-readout">
+   <span aria-hidden="true">${escapeHtml(longestTime)} · ${peak.toLocaleString('en-US')} bytes</span>
+   <span aria-hidden="true">${escapeHtml(longestTime)} · No recorded summary</span>
+   <output id="history-reading">${reading}</output>
+  </div>
+ </div>`;
+}
+function attachHistoryEvents(){
+ function readHour(event){
+  if(!event.target.matches('.history-hour'))return;
+  const cell=event.type==='pointerout'?document.querySelector('.history-hour:checked'):event.target;
+  if(cell)document.getElementById('history-reading').textContent=cell.title;
+ }
+ document.addEventListener('input',readHour);
+ document.addEventListener('pointerover',readHour);
+ document.addEventListener('pointerout',readHour);
+}
+function historyView(){
+ const h=state.history;
+ if(state.viewError)return investigationError();
+ if(!h)return empty('Loading history','Reading hourly summary counters…');
+ const total=h.buckets.reduce((sum,row)=>sum+row.bytes,0);
+ const observed=h.buckets.filter(row=>row.observed!==false).length;
+ return `<section class="panel history-panel">
+  <div class="panel-head"><div><h2>30-day traffic history</h2><p>Select an hour or use the arrow keys to see its total in local time.</p></div>
+   <strong title="${total.toLocaleString('en-US')} bytes">${bytes(total)}</strong>
+  </div>
+  ${historyCalendar(h.buckets)}
+  <div class="table-foot"><span>${observed} of ${h.buckets.length} hours recorded</span><span>${state.demo?'Simulated history':'Hourly totals from five-minute summaries'}</span></div>
+ </section><div class="notice">Export history saves hourly totals. Individual flow details are available only while the raw records are retained.</div>`;
+}
 function alertsPanel(){const alerts=state.data.exporter.alerts||[];return alerts.length?`<div class="alert-stack">${alerts.map(a=>`<div class="notice warning" role="alert">${icon('bell')}<strong>${escapeHtml(a.id)}</strong> ${escapeHtml(a.message)}</div>`).join('')}</div>`:'';}
 function comparisonPanel(){const p=state.data.previous;const controls=`<div class="investigation-controls"><label><input id="compare-period" type="checkbox" ${state.compare?'checked':''}> Compare previous period</label><span>Drag on the chart to select a range.</span><button class="panel-link" data-action="select-interval">Choose interval</button>${headingActions()}</div>`;if(!p)return controls;const current=state.data.totals.bytes,previous=p.totals.bytes,delta=previous?(current/previous-1)*100:null;return `${controls}<div class="notice"><strong>${bytes(current)}</strong> this period · <strong>${bytes(previous)}</strong> previous period · ${delta==null?'No previous baseline':`${delta>=0?'+':''}${delta.toFixed(1)}%`} ${state.demo?'(simulated comparison)':''}</div>`;}
 function asnPanel() {
@@ -232,7 +323,8 @@ async function exportAllFlows(){
    return;
   }
   if(state.demo){downloadDemoCSV();return;}
-  const params=state.view==='flows'?flowParams():{...resultWindow(),...(state.view==='endpoint'?{endpoint:state.endpoint}:{})};
+  // Export all matches, independent of the visible page.
+  const {limit,offset,...params}=state.view==='flows'?flowParams():{...resultWindow(),...(state.view==='endpoint'?{endpoint:state.endpoint}:{})};
   const result=await api('flows',{...params,limit:1,offset:0});
   if(!result.total){showToast('No matching flow records to export.');return;}
   const a=document.createElement('a');
@@ -250,6 +342,7 @@ function openEndpoint(ip){
 function showFlow(id){state.conversationId=id;state.conversation=null;navigate('conversation');}
 function showIntervalDialog(){const end=state.end||Date.now()/1000,start=state.start||end-state.minutes*60;const local=seconds=>{const d=new Date(seconds*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};openOverlay(`<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="interval-title"><div class="drawer-head"><h2 id="interval-title">Inspect a time interval</h2><button class="icon-btn" data-action="close" aria-label="Close interval">${icon('close')}</button></div><div class="modal-body"><label class="filter-field">Start (local time)<input type="datetime-local" id="interval-start" value="${local(start)}"></label><label class="filter-field">End (local time)<input type="datetime-local" id="interval-end" value="${local(end)}"></label><button class="btn primary" data-action="apply-interval">Inspect flows</button></div></section></div>`);}
 function attachInvestigationEvents(){
+ attachHistoryEvents();
  document.addEventListener('click',async e=>{
   const t=e.target.closest('button,[data-endpoint],[data-record-details],[data-endpoint-flows]');if(!t)return;
   if(t.dataset.endpoint){openEndpoint(t.dataset.endpoint);return;}
@@ -291,6 +384,6 @@ function attachInvestigationEvents(){
    await loadData();
   }
  });
- document.addEventListener('pointerdown',e=>{const chart=e.target.closest('#traffic-chart');if(!chart)return;const box=chart.getBoundingClientRect();brushStart={x:e.clientX,left:box.left,width:box.width,geometry:chartGeometry()};chart.setPointerCapture?.(e.pointerId);});
+ document.addEventListener('pointerdown',e=>{const chart=e.target.closest('#traffic-chart');if(!chart)return;const box=chart.getBoundingClientRect();brushStart={x:e.clientX,left:box.left,width:box.width,geometry:chartGeometry(box)};chart.setPointerCapture?.(e.pointerId);});
  document.addEventListener('pointerup',e=>{if(!brushStart)return;const b=brushStart;brushStart=null;if(Math.abs(e.clientX-b.x)<8)return;const index=x=>Math.max(0,Math.min(47,Math.floor(((x-b.left)/b.width*b.geometry.width-b.geometry.left)/(b.geometry.width-b.geometry.left-b.geometry.right)*48)));const lo=Math.min(index(b.x),index(e.clientX)),hi=Math.max(index(b.x),index(e.clientX));const series=state.data.series;if(!series[lo])return;const width=chartBinSeconds(state.data);clearFilters();state.start=series[lo].time/1000;state.end=series[hi+1]?series[hi+1].time/1000:(state.data.end??series[hi].time/1000+width);resetInvestigation();navigate('flows');});
 }

@@ -120,7 +120,12 @@ function sankeyDiagram(data,layout,focus){
   }).join('');
   return `<svg class="sankey-links" viewBox="0 0 100 ${height}" preserveAspectRatio="none" aria-hidden="true">${bands}</svg>`;
  }
- return `<div class="sankey-hint">Scroll sideways to see all three columns.</div>
+ const key=columns[1].map(node=>
+  `<span style="--service-color:${node.color}">${escapeHtml(label(node))}</span>`).join('');
+ return `<div class="sankey-legend" role="group" aria-label="Service color key">
+  <strong>Band color by service</strong>${key}
+ </div>
+ <div class="sankey-hint">Scroll sideways to see all three columns.</div>
  <div class="sankey-scroll" tabindex="0" role="region" aria-label="Traffic Sankey diagram">
   <div class="sankey-grid" style="--plot-height:${height/16}rem">
    ${columns.map(group=>`<h3>${sankeyColumns[group[0].key]}</h3>`).join('')}

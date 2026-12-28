@@ -1,61 +1,53 @@
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- IBM Carbon icons, @carbon/icons 11.91.0. Copyright 2015 IBM Corp.
-       Apache License 2.0, see carbon-LICENSE.txt in this directory.
-       SimpleFlow groups the original SVG shapes into named symbols.
-       Source https://github.com/carbon-design-system/carbon/tree/main/packages/icons -->
-  <symbol id="overview" data-carbon="dashboard" viewBox="0 0 32 32">
-    <path d="M24 21H26V26H24z"/>
-    <path d="M20 16H22V26H20z"/>
-    <path d="M11,26a5.0059,5.0059,0,0,1-5-5H8a3,3,0,1,0,3-3V16a5,5,0,0,1,0,10Z"/>
-    <path d="M28,2H4A2.002,2.002,0,0,0,2,4V28a2.0023,2.0023,0,0,0,2,2H28a2.0027,2.0027,0,0,0,2-2V4A2.0023,2.0023,0,0,0,28,2Zm0,9H14V4H28ZM12,4v7H4V4ZM4,28V13H28.0007l.0013,15Z"/>
+  <!-- Navigation artwork, original sources and licenses: sidebar-LICENSE.txt.
+       SVGs packaged as symbols, colors adapted to the sidebar theme. -->
+  <symbol id="overview" data-icon="Iconoir/regular/home-simple-door" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+    <path d="M9 21H7C4.79086 21 3 19.2091 3 17V10.7076C3 9.30887 3.73061 8.01175 4.92679 7.28679L9.92679 4.25649C11.2011 3.48421 12.7989 3.48421 14.0732 4.25649L19.0732 7.28679C20.2694 8.01175 21 9.30887 21 10.7076V17C21 19.2091 19.2091 21 17 21H15M9 21V17C9 15.3431 10.3431 14 12 14V14C13.6569 14 15 15.3431 15 17V21M9 21H15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
   </symbol>
-  <symbol id="sankey" data-carbon="sankey-diagram--alt" viewBox="0 0 32 32">
-    <path d="M30,2H2V16H8.1113a7.0359,7.0359,0,0,1,3.13.7393L15.7637,19l-4.522,2.2607A7.0359,7.0359,0,0,1,8.1113,22H2v8H9.2231a9.0446,9.0446,0,0,0,4.0249-.95L21.87,24.7393A7.0359,7.0359,0,0,1,25,24h5V14H25a7.0359,7.0359,0,0,1-3.13-.7393L15.3481,10H30ZM8,4H24V8H8ZM4,4H6V14H4ZM4,24H6v4H4Zm16.9751-1.05-8.6216,4.3105A7.0359,7.0359,0,0,1,9.2231,28H8V24h.1113a9.0446,9.0446,0,0,0,4.0249-.95L18,20.1182l1.8638.9316a9.0446,9.0446,0,0,0,4.0249.95H24v.0586A9.0515,9.0515,0,0,0,20.9751,22.95ZM28,22H26V16h2ZM12.3535,10.7393l8.6216,4.31A9.0515,9.0515,0,0,0,24,15.9414V20h-.1113a7.0359,7.0359,0,0,1-3.13-.7393l-8.6221-4.31A9.0446,9.0446,0,0,0,8.1113,14H8V10H9.2231A7.0359,7.0359,0,0,1,12.3535,10.7393ZM28,8H26V4h2Z"/>
+  <symbol id="sankey" data-icon="Tabler/outline/chart-sankey" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 6c6.944 0 9.056 8 16 8"/>
+    <path d="M4 12c6.37 0 9.63 6 16 6"/>
+    <path d="M20 6c-7.526 0 -7.905 12 -16 12"/>
   </symbol>
-  <symbol id="flows" data-carbon="search--locate" viewBox="0 0 32 32">
-    <path d="M30,28.5859l-4.6885-4.6884a8.028,8.028,0,1,0-1.414,1.414L28.5859,30ZM19,25a6,6,0,1,1,6-6A6.0066,6.0066,0,0,1,19,25Z"/>
-    <path d="M2 12H10V14H2z"/>
-    <path d="M2 2H18V4H2z"/>
-    <path d="M2 7H18V9H2z"/>
+  <symbol id="map" data-icon="Phosphor/regular/graph" viewBox="0 0 256 256" fill="currentColor">
+    <path d="M200,152a31.84,31.84,0,0,0-19.53,6.68l-23.11-18A31.65,31.65,0,0,0,160,128c0-.74,0-1.48-.08-2.21l13.23-4.41A32,32,0,1,0,168,104c0,.74,0,1.48.08,2.21l-13.23,4.41A32,32,0,0,0,128,96a32.59,32.59,0,0,0-5.27.44L115.89,81A32,32,0,1,0,96,88a32.59,32.59,0,0,0,5.27-.44l6.84,15.4a31.92,31.92,0,0,0-8.57,39.64L73.83,165.44a32.06,32.06,0,1,0,10.63,12l25.71-22.84a31.91,31.91,0,0,0,37.36-1.24l23.11,18A31.65,31.65,0,0,0,168,184a32,32,0,1,0,32-32Zm0-64a16,16,0,1,1-16,16A16,16,0,0,1,200,88ZM80,56A16,16,0,1,1,96,72,16,16,0,0,1,80,56ZM56,208a16,16,0,1,1,16-16A16,16,0,0,1,56,208Zm56-80a16,16,0,1,1,16,16A16,16,0,0,1,112,128Zm88,72a16,16,0,1,1,16-16A16,16,0,0,1,200,200Z"/>
   </symbol>
-  <symbol id="endpoints" data-carbon="devices" viewBox="0 0 32 32">
-    <path d="M10,30H4a2,2,0,0,1-2-2V16a2,2,0,0,1,2-2h6a2,2,0,0,1,2,2V28A2,2,0,0,1,10,30ZM4,16V28h6V16Z"/>
-    <path d="M28,4H6A2,2,0,0,0,4,6v6H6V6H28V20H14v2h2v4H14v2h9V26H18V22H28a2,2,0,0,0,2-2V6A2,2,0,0,0,28,4Z"/>
+  <symbol id="flows" data-icon="Tabler/outline/list-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/>
+    <path d="M18.5 18.5l2.5 2.5"/>
+    <path d="M4 6h16"/>
+    <path d="M4 12h4"/>
+    <path d="M4 18h4"/>
   </symbol>
-  <symbol id="history" data-carbon="time-plot" viewBox="0 0 32 32">
-    <path d="M23.586 13 21 10.414 21 6 23 6 23 9.586 25 11.586 23.586 13z"/>
-    <path d="M22,18a8,8,0,1,1,8-8A8.0092,8.0092,0,0,1,22,18ZM22,4a6,6,0,1,0,6,6A6.0066,6.0066,0,0,0,22,4Z"/>
-    <path d="M8.63,18l7,6H30V22H16.37l-7-6H4V2H2V28a2.0025,2.0025,0,0,0,2,2H30V28H4V18Z"/>
+  <symbol id="endpoints" data-icon="Iconoir/regular/ip-address-tag" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+    <path d="M2 15V9C2 5.68629 4.68629 3 8 3H16C19.3137 3 22 5.68629 22 9V15C22 18.3137 19.3137 21 16 21H8C4.68629 21 2 18.3137 2 15Z" stroke="currentColor"/>
+    <path d="M12 9V15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M9 9V15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M11.9999 12H14.5C15.3284 12 16 11.3284 16 10.5V10.5C16 9.67157 15.3284 9 14.5 9L12 9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
   </symbol>
-  <symbol id="interfaces" data-carbon="switch-layer-2" viewBox="0 0 32 32">
-    <path d="M16 26 16 24 5.83 24 8.41 21.41 7 20 2 25 7 30 8.41 28.59 5.83 26 16 26z"/>
-    <path d="M16 14 16 12 5.83 12 8.41 9.41 7 8 2 13 7 18 8.41 16.59 5.83 14 16 14z"/>
-    <path d="M16 6 16 8 26.17 8 23.59 10.59 25 12 30 7 25 2 23.59 3.41 26.17 6 16 6z"/>
-    <path d="M16 18 16 20 26.17 20 23.59 22.59 25 24 30 19 25 14 23.59 15.41 26.17 18 16 18z"/>
+  <symbol id="history" data-icon="Tabler/outline/history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 7v5l3 3"/>
+    <path d="M13 20.94a9 9 0 1 0 -4.087 -.49"/>
+    <path d="M4 21h5v-5"/>
   </symbol>
-  <symbol id="exporter" data-carbon="connection--send" viewBox="0 0 32 32">
-    <path d="M8 8H10V12H8z"/>
-    <path d="M8 14H10V18H8z"/>
-    <path d="M14 8H16V12H14z"/>
-    <path d="M14 14H16V18H14z"/>
-    <path d="M8 20H10V24H8z"/>
-    <path d="M14 20H16V24H14z"/>
-    <path d="M18 14 26.17 14 23.59 16.59 25 18 30 13 25 8 23.59 9.41 26.17 12 18 12 18 14z"/>
-    <path d="M28,20v8H22V20H20v8H4V4H20V6h2V4a2,2,0,0,0-2-2H4A2,2,0,0,0,2,4V30H30V20Z"/>
+  <symbol id="interfaces" data-icon="MDI/lan" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M10,2C8.89,2 8,2.89 8,4V7C8,8.11 8.89,9 10,9H11V11H2V13H6V15H5C3.89,15 3,15.89 3,17V20C3,21.11 3.89,22 5,22H9C10.11,22 11,21.11 11,20V17C11,15.89 10.11,15 9,15H8V13H16V15H15C13.89,15 13,15.89 13,17V20C13,21.11 13.89,22 15,22H19C20.11,22 21,21.11 21,20V17C21,15.89 20.11,15 19,15H18V13H22V11H13V9H14C15.11,9 16,8.11 16,7V4C16,2.89 15.11,2 14,2H10M10,4H14V7H10V4M5,17H9V20H5V17M15,17H19V20H15V17Z"/>
   </symbol>
-  <symbol id="diagnostics" data-carbon="cloud--monitoring" viewBox="0 0 32 32">
-    <path d="M28,16v6H4V6h7V4H4A2,2,0,0,0,2,6V22a2,2,0,0,0,2,2h8v4H8v2H24V28H20V24h8a2,2,0,0,0,2-2V16ZM18,28H14V24h4Z"/>
-    <path d="M18,18h-.01a1,1,0,0,1-.9511-.7253L15.2456,11H11V9h5a1,1,0,0,1,.9615.7252l1.0742,3.7589,3.0088-9.7783A1.0142,1.0142,0,0,1,22,3a.98.98,0,0,1,.9487.6838L24.7207,9H30v2H24a1,1,0,0,1-.9487-.6838l-1.0132-3.04L18.9556,17.2942A1,1,0,0,1,18,18Z"/>
+  <symbol id="exporter" data-icon="Iconoir/regular/database-export" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+    <path d="M19 16V22M19 22L22 19M19 22L16 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M4 6V12C4 12 4 15 11 15C18 15 18 12 18 12V6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M11 3C18 3 18 6 18 6C18 6 18 9 11 9C4 9 4 6 4 6C4 6 4 3 11 3Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M11 21C4 21 4 18 4 18V12" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
   </symbol>
-  <symbol id="guide" data-carbon="book" viewBox="0 0 32 32">
-    <path d="M19 10H26V12H19z"/>
-    <path d="M19 15H26V17H19z"/>
-    <path d="M19 20H26V22H19z"/>
-    <path d="M6 10H13V12H6z"/>
-    <path d="M6 15H13V17H6z"/>
-    <path d="M6 20H13V22H6z"/>
-    <path d="M28,5H4A2.002,2.002,0,0,0,2,7V25a2.002,2.002,0,0,0,2,2H28a2.002,2.002,0,0,0,2-2V7A2.002,2.002,0,0,0,28,5ZM4,7H15V25H4ZM17,25V7H28V25Z"/>
+  <symbol id="diagnostics" data-icon="Heroicons/outline/wrench-screwdriver" viewBox="0 0 24 24" fill="none">
+    <path d="M11.4194 15.1694L17.25 21C18.2855 22.0355 19.9645 22.0355 21 21C22.0355 19.9645 22.0355 18.2855 21 17.25L15.1233 11.3733M11.4194 15.1694L13.9155 12.1383C14.2315 11.7546 14.6542 11.5132 15.1233 11.3733M11.4194 15.1694L6.76432 20.8219C6.28037 21.4096 5.55897 21.75 4.79768 21.75C3.39064 21.75 2.25 20.6094 2.25 19.2023C2.25 18.441 2.59044 17.7196 3.1781 17.2357L10.0146 11.6056M15.1233 11.3733C15.6727 11.2094 16.2858 11.1848 16.8659 11.2338C16.9925 11.2445 17.1206 11.25 17.25 11.25C19.7353 11.25 21.75 9.23528 21.75 6.75C21.75 6.08973 21.6078 5.46268 21.3523 4.89779L18.0762 8.17397C16.9605 7.91785 16.0823 7.03963 15.8262 5.92397L19.1024 2.64774C18.5375 2.39223 17.9103 2.25 17.25 2.25C14.7647 2.25 12.75 4.26472 12.75 6.75C12.75 6.87938 12.7555 7.00749 12.7662 7.13411C12.8571 8.20956 12.6948 9.39841 11.8617 10.0845L11.7596 10.1686M10.0146 11.6056L5.90901 7.5H4.5L2.25 3.75L3.75 2.25L7.5 4.5V5.90901L11.7596 10.1686M10.0146 11.6056L11.7596 10.1686M18.375 18.375L15.75 15.75M4.86723 19.125H4.87473V19.1325H4.86723V19.125Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
   </symbol>
+  <symbol id="guide" data-icon="Tabler/outline/book-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19 4v16h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12"/>
+    <path d="M19 16h-12a2 2 0 0 0 -2 2"/>
+    <path d="M9 8h6"/>
+  </symbol>
+  <!-- Remaining controls: IBM Carbon 11.91.0, copyright 2015 IBM Corp. See carbon-LICENSE.txt. -->
   <symbol id="workspace" data-carbon="network--4" viewBox="0 0 32 32">
     <circle cx="21" cy="26" r="2"/>
     <circle cx="21" cy="6" r="2"/>

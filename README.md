@@ -4,15 +4,23 @@ SimpleFlow turns NetFlow and IPFIX exports from one router into a local traffic 
 
 Run it with Python 3.10+ and a browser. No pip or npm packages are required.
 
-[Start collecting](#start-collecting) · [Try the demo](#explore-the-demo) · [Operating guide](docs/operations.md)
+[Start collecting](#start-collecting) · [Try the demo](#explore-the-demo) · [See Map](#screenshots) · [Operating guide](docs/operations.md)
 
 ## Screenshots
 
-All four screenshots use simulated traffic and illustrative device and network names.
+These screenshots use the built-in demo. Select an image to open it at full resolution.
+
+### Map · Midnight
+
+Each star represents a remote endpoint. Dotted outlines group stars by network, and wider arcs show higher traffic rates. Select a network to compare downloads and uploads, then scrub the timeline to see when the traffic peaked.
+
+[![SimpleFlow Map in Midnight with Amazon selected, turquoise downloads, amber uploads, and a 15-minute replay](docs/screenshots/map.png)](docs/screenshots/map.png)
+
+The demo simulates round-trip times to show how distance works. Live exports lack latency measurements, so Map places live endpoints in the **Unknown Region** and shows their measured traffic.
 
 ### Traffic Sankey · Midnight
 
-Follow a device through the services it uses to the networks it contacts. Wider bands carry more bytes. Select a label to isolate its paths, or switch between downloads and uploads.
+Follow a device through the services it uses to the networks it contacts. The color key identifies each service. Wider bands carry more bytes. Select a label to isolate its paths, or switch between downloads and uploads.
 
 ![Midnight Sankey linking local devices to services and internet networks by traffic volume](docs/screenshots/sankey.png)
 
@@ -36,12 +44,13 @@ Check exporter activity, template status, sequence gaps, and storage errors.
 
 ## What is new in 2.0
 
-- Interactive Sankey diagram with direction filters and CSV export for selected paths.
-- Ocean and Midnight themes, a collapsible sidebar, and locally bundled Carbon icons.
+- Interactive Map with network groups, endpoint details, and traffic replay.
+- Sankey diagram with a service color key, direction filters, and CSV export for selected paths.
+- Ocean and Midnight themes, a collapsible sidebar, and locally bundled icons.
 - Explicit softflowd IPFIX sequence compatibility and recent diagnostic counters.
 - Server-side flow search, pagination, and complete filtered CSV exports.
 - Endpoint profiles and paired bidirectional conversation pages.
-- Independent database readers, queued batch ingestion, and 30-day summary history.
+- Consistent Overview snapshots during ingestion, queued batch writes, and a 30-day hourly calendar.
 - Chart interval selection, previous-period comparisons, ASN rankings, and saved views.
 - JSON configuration, macOS/Linux user service setup, health checks, and local alert events.
 
@@ -65,7 +74,7 @@ python3 collector.py --exporter 10.10.0.1 --udp-port 22055 --http-port 8765 --se
 
 Use comma-separated internal CIDRs for direction classification. Defaults are RFC 1918 ranges. IPv6 flow endpoints are supported in templates; UDP exporter transport currently uses IPv4.
 
-The HTTP server binds to loopback. To serve other machines, use an authenticated TLS reverse proxy. This lightweight collector has no built-in user authentication. Restrict UDP access to the exporter using a firewall; source-IP filtering alone is not authentication.
+The HTTP server binds to loopback by default. For direct access on a trusted LAN, set `--http-host` to the collector's LAN IPv4 address and `--http-allow` (`http_allow` in JSON) to the allowed IPv4 subnet, such as `192.168.1.0/24`. Leaving the subnet empty allows all clients that can reach the listener. Anyone with access can view and export traffic over unencrypted HTTP without a login. For authenticated access, use a TLS reverse proxy with authentication and keep the listener on loopback. Restrict UDP access to the exporter using a firewall.
 
 ## Explore the demo
 
@@ -73,26 +82,29 @@ The HTTP server binds to loopback. To serve other machines, use an authenticated
 python3 collector.py --demo
 ```
 
+Open [Map in the demo](http://127.0.0.1:8080/?demo=1#map) and select Google. Move the replay from 08:00 to 09:25 and watch its stars move outward as simulated latency rises.
+
 The `--demo` command serves only the web interface. It leaves the database, alert log, lookup workers, and UDP listener alone. To run it alongside a collector, choose a different HTTP port with `--http-port`.
 
 Adding `?demo=1` to a dashboard URL shows sample traffic in that tab while the collector continues running. You can also serve `dist/` with a static HTTP server and add `?demo=1`. The hosted version can recognize a missing API on first load. Network failures and server errors display a disconnected state.
 
 ## Views
 
-Use **Text size** in the top bar to choose 100%, 125%, 150%, 175%, or 200%. It enlarges text throughout the dashboard, including tables, charts, filters, and details. The setting is saved per browser and site, survives reloads, and is independent of the color theme. Choose 100% to restore the original size.
+Use **Text size** in the top bar to choose 100%, 115%, 125%, 150%, 175%, or 200%. It enlarges text throughout the dashboard, including tables, charts, filters, and details. The setting is saved per browser and site, survives reloads, and is independent of the color theme. Choose 100% to restore the original size.
 
 Use **Theme** in the top bar to choose a color scheme. **Ocean** pairs a light slate background with blue accents. **Midnight** uses dark indigo panels with lavender and cyan charts. **Light** and **Dark** keep the original green palette, and **System** switches between them based on your operating system’s appearance. The browser remembers your choice across views and reloads.
 
 On desktop, use the button beside **SimpleFlow** to collapse the sidebar to icons. Hover over an icon for its label. The button below the logo expands the sidebar again. Your browser remembers this setting. On narrow screens, the menu opens with full labels.
 
-The sidebar uses [IBM Carbon icons](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) from `@carbon/icons` 11.91.0. The [local SVG file](dist/sidebar-icons.svg) combines the original shapes into symbols and records their source names in `data-carbon`. Copyright 2015 IBM Corp. Distributed under the [Apache License 2.0](dist/carbon-LICENSE.txt).
+The [sidebar SVG](dist/sidebar-icons.svg) bundles navigation icons from Iconoir, Tabler, Phosphor, Material Design Icons, and Heroicons. The [icon credits](dist/sidebar-LICENSE.txt) list each source and license. The menu, workspace, expand, and collapse icons come from [IBM Carbon](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) (`@carbon/icons` 11.91.0), copyright 2015 IBM Corp., under the [Apache License 2.0](dist/carbon-LICENSE.txt).
 
 - **Overview** shows throughput, flow counts, traffic trends, top talkers, destination networks, and inferred services. The bandwidth chart uses Mbps. Hover over an interval to see the decimal MB transferred.
 - **Who’s using the internet?** ranks up to five local IP addresses by total data transferred in the selected time range. Each bar shows that device’s download and upload shares. Transfers within the local network and transit traffic are excluded. Select a device to see its traffic history, peers, and services.
 - **Sankey** connects local devices, inferred services, and internet networks. Wider bands represent more bytes. Choose **Downloads** or **Uploads** to follow traffic from left to right, or **Both directions** to see total usage by device. Select a label to isolate its paths. **Show paths** lists them and **Export paths** saves the current selection as CSV. Each column keeps its five busiest groups and combines the rest. Networks use cached BGP origins when available and otherwise show the remote IP.
+- **Map** groups remote endpoints by cached origin ASN. The six busiest network groups each show up to six endpoint stars. Network totals include all their endpoints. Hover over a star or select it to see its remote IP address and any available reverse DNS name. Isolate a group or replay 60 equal intervals by receipt time. Rates are averages over the selected range or interval. With no round-trip measurements in these exports, the entire live map is the Unknown Region. Positions are schematic and SimpleFlow sends no probes. The [standalone simulation](dist/constellation/index.html) uses illustrative latency readings and traffic.
 - **Flow explorer** searches retained flows and exports all matching pages. Select a destination AS group on Overview to filter by that exact destination group. Use **Clear selection** to remove this restriction while keeping the other filters.
 - **Endpoints and conversations** show traffic history, peers, services, and individual export records. **View all endpoint flows** matches the exact IP in either direction. **Export conversation** saves only the retained directions of that export.
-- **History** shows 30 days of hourly summaries and exports them with an `observed` flag. A missing observation can indicate a collection gap.
+- **History** shows 30 days of hourly traffic in local time. Select a cell or use the arrow keys to inspect the byte count. Striped cells have no recorded summary. The CSV includes an `observed` flag so you can distinguish missing summaries from recorded zeros.
 - **Interfaces** shows average ingress and egress rates by exported ifIndex. When softflowd reports the same input and output interface, both rates include that observation. The interface total and record count include it once. Demo interface names are illustrative.
 - **Exporter:** single-source identity, accepted formats, freshness, internal networks, retention, and startup guidance.
 - **Diagnostics:** valid-source datagram count, decoded records, malformed datagrams, estimated sequence gaps, rejected sources, options record count, cache contents, and restart/reordering counters. Counters reset on service restart; stored flows persist.
@@ -141,13 +153,13 @@ The conversation page retrieves both retained directions even when they are on d
 
 ## Verify locally
 
+With Python and Node.js installed, run the collector, dashboard, Map, and History checks from the repository root. No dependency installation is needed for these tests.
+
 ```sh
-python3 -m unittest discover -s tests -v
-node --check dist/app.js
-node --check dist/workspace.js
-node --check dist/sankey.js
-node tests/test_frontend.cjs
+npm run check
 ```
+
+For the collector tests alone, use `python3 -m unittest discover -s tests -v`. The [Map source and build instructions](experiments/constellation/README.md) cover rebuilding the bundled renderer and standalone simulation. Map includes [Three.js under the MIT license](dist/three-LICENSE.txt).
 
 To exercise the actual UDP listener, start a collector with the default allowlisted source `127.0.0.1`, then send synthetic test exports:
 

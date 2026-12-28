@@ -18,6 +18,7 @@ JSON keys use underscores. CLI flags use hyphens and override the file. Unknown 
 | `exporter` | `127.0.0.1` | Single allowed exporter source IPv4 |
 | `udp_host`, `udp_port` | `0.0.0.0`, `2055` | UDP listener |
 | `http_host`, `http_port` | `127.0.0.1`, `8080` | Dashboard listener |
+| `http_allow` | Empty | Optional IPv4 address or CIDR allowed to access the dashboard and API. An empty value permits any client that can reach the listener. |
 | `name` | `edge-router-01` | Display label |
 | `networks` | RFC 1918 networks | Comma-separated internal CIDRs |
 | `sequence_mode` | `standard` | `standard` or `softflowd` |
@@ -58,11 +59,15 @@ python3 scripts/healthcheck.py --url http://127.0.0.1:8765/api/health
 
 The command exits 0 when no alerts are active, and 1 on alerts or connectivity failures. `/api/health` returns HTTP 503 when alerts are active. It reports exporter silence, repeated template failures, malformed exports, queue overflow, and storage write errors. Startup has a silence-threshold grace period.
 
+Three unresolved data sets in the same export session within five minutes trigger a missing-template alert. The collector allows a minute at startup for the first templates to arrive. A template from another source port or observation domain cannot clear that session's alert.
+
 Alerts appear in the dashboard and are logged on **open and resolution transitions** to `alert_log`; repeated unchanged states do not generate a line every five seconds. The log rotates at 1 MB with three backups. No email/webhook destination is configured. An external monitor can poll the health endpoint or consume the local JSON log.
 
 Diagnostics separates lifetime counters from five-minute increases, storage failures from decoder errors, and bounded-queue drops from sequence estimates. OS/kernel UDP drops are not measured. A lack of queue drops does not prove lossless collection.
 
 ## Investigation API
+
+- `/api/constellations?minutes=60` powers Map. It ranks the six busiest origin groups and lists up to six remote endpoints per group, with 60 equal time intervals. Group totals include the remaining endpoints. Add `includePeers=1` to request the displayed IPs and available cached reverse DNS names. Map and Sankey accept `includeContext=1` to include collector status in the same response.
 
 - `/api/snapshot?minutes=60&compare=1` returns SQL aggregates, the latest 50 preview records, current health, and an optional previous-period comparison. The `topDevices` list ranks up to five local IPs by combined `bytes` across the selected retained window. Each entry includes `ip`, `downloadBytes` (ingress to the device), and `uploadBytes` (egress from the device).
 - `/api/sankey?minutes=60&direction=all` returns `paths` with a local `device`, inferred `service`, remote `network`, and `bytes`, plus `deviceNames` and `networkNames`. Use `start` and `end` for a specific time window. Direction accepts `Ingress` (download), `Egress` (upload), or `all` (both). Only internet traffic counts. Each origin set forms one network even when it contains multiple AS numbers. Without cached origins, the remote IP identifies the network. Each column keeps the five largest groups by bytes and uses `null` for the remainder, giving at most 216 paths.

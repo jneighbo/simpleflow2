@@ -65,6 +65,60 @@ class InvestigationTests(unittest.TestCase):
     def seed(self,count=2103):
         self.c.ingest_batch([(v5(sequence=i),PEER) for i in range(count)])
 
+    def test_constellations_rank_before_capping_and_hide_peers(self):
+        intel={f'peer{i}':{'asns':[{'asn':8},{'asn':2}]} for i in range(8)}
+        intel['peer0']['asns'].reverse()
+        intel.update({f'other{i}':{'asns':[{'asn':i+50}]} for i in range(8)})
+        with self.c.db as db:
+            db.executemany('INSERT INTO flows(received,direction,src,dst,bytes) VALUES (?,?,?,?,?)',
+                [(100,'Ingress',f'peer{i}','home',100+i) for i in range(8)]+
+                [(120,'Ingress',f'other{i}','home',i+1) for i in range(8)]+
+                [(699,'Egress','home','peer0',50),(700,'Ingress','peer0','home',150),
+                 (101,'Transit','peer1','peer0',900),(120,'Internal','home','home',30),
+                 (110,'Egress','home','no-origin',90)])
+        def read():return self.c.store.constellations(dict(start=100,end=700),intel)
+        data=read()
+        self.assertEqual((data['count'],data['used'],data['volume']),(10,18,1004))
+        self.assertEqual(len(data['rows']),6)
+        head,unknown=data['rows'][:2]
+        self.assertEqual((head['key'],head['peerCount'],len(head['stars'])),('AS2 / AS8',8,6))
+        self.assertEqual(head['bins'][0]['down'],828)
+        self.assertEqual(head['bins'][59]['up'],50)
+        self.assertEqual(unknown['key'],'Unresolved')
+        self.assertEqual(unknown['bins'][1]['up'],90)
+        self.assertEqual(head['stars'][0]['bytes'],150)
+        self.assertEqual(head['stars'][0]['bins'][59]['up'],50)
+        self.assertEqual(head['stars'][0]['id'],read()['rows'][0]['stars'][0]['id'])
+        intel['peer0'].update(hostname='example.test',dnsStatus='resolved',dnsStale=False)
+        intel['peer7'].update(hostname='stale.test',dnsStatus='resolved',dnsStale=True)
+        details=self.c.store.constellations(dict(start=100,end=700,includePeers='1'),intel)
+        stars=details['rows'][0]['stars']
+        self.assertEqual((stars[0]['ip'],stars[0]['hostname']),('peer0','example.test'))
+        self.assertEqual(stars[0]['id'],head['stars'][0]['id'])
+        self.assertEqual(stars[1]['ip'],'peer7')
+        self.assertNotIn('hostname',stars[1])
+        self.assertNotIn('home',json.dumps(details))
+        self.assertNotIn('example.test',json.dumps(read()))
+        self.assertNotIn('peer0',json.dumps(data))
+        self.assertNotIn('home',json.dumps(data))
+        self.assertEqual(self.c.store.constellations(dict(start=1,end=10),{})['rows'],[])
+
+    def test_landscape_groups_external_origins_across_directions(self):
+        intel={'a':{'asns':[{'asn':3},{'asn':1}]},'b':{'asns':[{'asn':1},{'asn':3}]}}
+        with self.c.db as db:
+            db.executemany('INSERT INTO flows(received,direction,src,dst,bytes) VALUES (?,?,?,?,?)',[
+                (100,'Ingress','a','home',90),(159,'Egress','home','b',10),
+                (160,'Egress','home','unknown',20),(999,'Ingress','b','home',30),
+                (1000,'Ingress','a','home',10),(300,'Internal','a','b',200)])
+        data=self.c.store.landscape(dict(start=100,end=1000),intel)
+        self.assertEqual((data['count'],data['used'],data['volume']),(2,4,150))
+        first,second=data['rows']
+        self.assertEqual(first['key'],'AS1 / AS3')
+        self.assertEqual(first['bins'][0],dict(down=90,up=10))
+        self.assertEqual(first['bins'][14]['down'],30)
+        self.assertEqual(second['bins'][1]['up'],20)
+        self.assertEqual(self.c.store.landscape(dict(start=1,end=10),{})['rows'],[])
+
     def test_full_history_paging_csv_and_exact_totals(self):
         self.seed();store=self.c.store
         page=store.query({'limit':50,'offset':2050,'sort':'received'})
@@ -185,6 +239,40 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(result['previous']['end'],result['start'])
         self.assertEqual(ranking.call_args.args[0]['end'],result['end'])
 
+    def test_overview_totals_and_rankings_share_one_read_transaction(self):
+        end=time.time()
+        params={'start':end-900,'end':end,'compare':1}
+        self.c.ingest_batch([(v5(),PEER,end-30),(v5(sequence=1),PEER,end-930)])
+        rank=self.c.store.asn_ranking
+
+        def rank_after_commit(*args,**kwargs):
+            # The writer commits two queued records after the totals have been read.
+            # Their timestamps put them inside the frozen current and previous windows.
+            self.c.ingest_batch([(v5(sequence=2),PEER,end-10),(v5(sequence=3),PEER,end-910)])
+            return rank(*args,**kwargs)
+
+        with patch.object(self.c.store,'asn_ranking',side_effect=rank_after_commit):
+            first=self.c.snapshot(params=params)
+        second=self.c.snapshot(params=params)
+        for result,count in [(first,1),(second,2)]:
+            self.assertEqual(result['totals']['flows'],count)
+            self.assertEqual(result['previous']['totals']['flows'],count)
+            self.assertEqual(sum(row['flows'] for row in result['destinationAsns']),count)
+            self.assertEqual(sum(row['bytes'] for row in result['destinationAsns']),count*20000)
+            self.assertEqual(result['totals']['bytes'],count*20000)
+
+    def test_overview_uses_the_same_filters_and_cached_origins_across_panels(self):
+        end=time.time()
+        self.c.ingest_batch([(biflow(),PEER,end-30),(biflow(sequence=1),PEER,end-930)])
+        intel={'203.0.113.42':{'asns':[{'asn':64500}]}}
+        params={'start':end-900,'end':end,'compare':1,'direction':'Egress','asn':'64500'}
+        with patch.object(self.c,'intelligence',return_value=intel) as cache:
+            result=self.c.snapshot(params=params)
+        cache.assert_called_once()
+        self.assertEqual(result['totals']['bytes'],2000)
+        self.assertEqual(result['previous']['totals']['bytes'],2000)
+        self.assertEqual([(r['name'],r['bytes']) for r in result['destinationAsns']],[('AS64500',2000)])
+
     def test_self_traffic_counts_one_direction_and_empty_counters_are_zero(self):
         self.seed(1)
         with self.c.db as db:db.execute('UPDATE flows SET dst=src')
@@ -241,6 +329,7 @@ class InvestigationTests(unittest.TestCase):
     def test_storage_errors_are_not_decoder_errors(self):
         real=self.c.db
         class FailingDB:
+            execute=real.execute
             def executemany(self,*args):raise sqlite3.OperationalError('disk full')
             def rollback(self):real.rollback()
         self.c.db=FailingDB()
