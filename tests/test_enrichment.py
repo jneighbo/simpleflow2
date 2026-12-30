@@ -138,6 +138,30 @@ class EnrichmentTests(unittest.TestCase):
         self.assertEqual(self.e.cached_entries(),{})
         self.assertEqual(self.e.snapshot(['8.8.8.8'])['8.8.8.8']['dnsStatus'],'pending')
 
+    def test_worker_continues_after_lookup_and_fallback_write_both_fail(self):
+        first, second = '192.0.2.1', '192.0.2.2'
+        self.e._schedule('dns', first)
+        self.e._schedule('dns', second)
+        save = self.e._save
+
+        def fail_fallback(kind, address, value, ttl):
+            if address == first:
+                self.assertEqual(value['status'], 'error')
+                raise sqlite3.OperationalError('cache busy')
+            save(kind, address, value, ttl)
+
+        # Run the same worker through two queued jobs without timing a thread.
+        lookups = [TimeoutError('DNS timeout'), ('second.example.', [], [second])]
+        with patch.object(self.e, 'ptr_lookup', side_effect=lookups), \
+             patch.object(self.e, '_save', side_effect=fail_fallback), \
+             patch.object(self.e.stop, 'is_set', side_effect=[False, False, True]):
+            self.e._worker('dns')
+        self.assertEqual((self.e.errors, self.e.completed), (1, 1))
+        self.assertIn('DNS timeout', self.e.last_error)
+        self.assertIn('cache busy', self.e.last_error)
+        self.assertFalse(self.e.pending)
+        self.assertEqual(self.e.cached_entries()[second]['hostname'], 'second.example')
+
     def test_misshapen_cache_objects_do_not_reach_aggregations(self):
         self.e._save('bgp','8.8.8.8',{'status':'resolved','asns':[{'asn':None}]},600)
         self.e._save('dns','8.8.8.8',{'status':'resolved','hostname':{}},600)

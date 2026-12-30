@@ -1,7 +1,9 @@
 """SQLite storage and bounded, parameterized investigation queries."""
 from __future__ import annotations
+from calendar import monthrange
 from collections import Counter
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import csv
 import io
 import ipaddress
@@ -11,6 +13,48 @@ import json
 import sqlite3
 import time
 from pathlib import Path
+
+UNKNOWN_ORIGIN = 'Unknown / local'
+DETAIL_MONTHS = 6
+HISTORY_MONTHS = 12
+
+
+def history_floor(now, months, step):
+    """Oldest retained bucket start, using UTC calendar months and whole buckets."""
+    current = datetime.fromtimestamp(now, timezone.utc)
+    year, month = divmod(current.year * 12 + current.month - 1 - months, 12)
+    month += 1
+    last_day = monthrange(year, month)[1]
+    if current.day > last_day:
+        # Hold the cutoff at the month boundary through any surplus days.
+        last = datetime(year, month, last_day, tzinfo=timezone.utc)
+        return int(last.timestamp()) + 86400
+    cutoff = current.replace(year=year, month=month).timestamp()
+    return int(cutoff // step + 1) * step
+
+
+def write_summaries(db, buckets):
+    """Materialize both resolutions in the raw batch's transaction, including late receipts."""
+    # SQLite promotes an overflowing addition to REAL. Convert an already
+    # oversized input before binding it through the Python SQLite driver.
+    def counter(n):
+        return n if n < 1 << 63 else float(n)
+
+    rows = [(*key, counter(volume), counter(packets), flows)
+            for key, (volume, packets, flows) in buckets.items()]
+    for table, step in (('rollups', 300), ('hourly_rollups', 3600)):
+        db.executemany(f"""
+            INSERT INTO {table} VALUES ((? / {step}) * {step},?,?,?,?,?)
+            ON CONFLICT(bucket,direction,protocol) DO UPDATE SET
+                bytes=bytes+excluded.bytes, packets=packets+excluded.packets,
+                flows=flows+excluded.flows
+        """, rows)
+
+
+def prune_summaries(db, now):
+    db.execute('DELETE FROM rollups WHERE bucket < ?', (history_floor(now, DETAIL_MONTHS, 300),))
+    db.execute('DELETE FROM hourly_rollups WHERE bucket < ?', (history_floor(now, HISTORY_MONTHS, 3600),))
+
 
 COLUMNS = {'src_port':'INTEGER', 'dst_port':'INTEGER', 'flags':'INTEGER', 'direction':'TEXT',
            'application':'TEXT', 'flow_key':'TEXT', 'src_as':'INTEGER', 'dst_as':'INTEGER'}
@@ -84,6 +128,16 @@ def initialize(db):
     if not db.execute("SELECT 1 FROM storage_meta WHERE key='rollups_initialized'").fetchone():
         db.execute("INSERT OR REPLACE INTO rollups SELECT CAST(received/300 AS INTEGER)*300,direction,protocol,TOTAL(bytes),TOTAL(packets),COUNT(*) FROM flows GROUP BY 1,2,3")
         db.execute("INSERT INTO storage_meta VALUES ('rollups_initialized','1')")
+    # Upgrade using the retained summaries, which can outlive all source flows.
+    # The new table and its backfill commit together. Never replay it on restart.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hourly_rollups'").fetchone():
+        db.execute("""CREATE TABLE hourly_rollups (
+            bucket INTEGER, direction TEXT, protocol TEXT, bytes INTEGER, packets INTEGER, flows INTEGER,
+            PRIMARY KEY(bucket,direction,protocol)) WITHOUT ROWID""")
+        db.execute("""INSERT INTO hourly_rollups
+            SELECT (bucket/3600)*3600,direction,protocol,TOTAL(bytes),TOTAL(packets),SUM(flows)
+            FROM rollups GROUP BY 1,2,3""")
+    prune_summaries(db, time.time())
     db.commit()
 
 class FlowStore:
@@ -151,9 +205,16 @@ class FlowStore:
             origin_ips={ip for ip,e in intel.items() if any(a['asn']==asn for a in e.get('asns',[]))}
             db.create_function('origin_matches',1,origin_ips.__contains__,deterministic=True)
             clauses.append('(origin_matches(src) OR origin_matches(dst))')
-        if params.get('destinationOrigin'):
+        destination=params.get('destinationOrigin')
+        if destination==UNKNOWN_ORIGIN:
+            # The ranking includes destinations absent from the cache as well
+            # as cached addresses with no origin. Exclude only known origins.
+            known_ips={ip for ip,e in intel.items() if e.get('asns')}
+            db.create_function('destination_known',1,known_ips.__contains__,deterministic=True)
+            clauses.append('NOT destination_known(dst)')
+        elif destination:
             # The destination chart groups multi-origin prefixes as a single row.
-            destination_ips={ip for ip,e in intel.items() if origin_group(e)[0]==params['destinationOrigin']}
+            destination_ips={ip for ip,e in intel.items() if origin_group(e)[0]==destination}
             db.create_function('destination_matches',1,destination_ips.__contains__,deterministic=True)
             clauses.append('destination_matches(dst)')
         if q:
@@ -219,11 +280,35 @@ class FlowStore:
             window={**params,'start':start,'end':end}
             result['destinationAsns']=self.asn_ranking(window,intel,reader=db)
             if str(params.get('compare','0'))=='1':
-                previous=self.summary({**params,'start':start-(end-start),'end':start},
+                previous=self.summary({**params,'start':start-(end-start),'end':start,'includeInterfaces':0},
                                       reader=db,intel=intel)
                 result['previous']=dict(totals=previous['totals'],series=previous['series'],
                                         start=previous['start'],end=previous['end'])
             return result
+
+    @staticmethod
+    def _interface_totals(db,where,values,seconds):
+        """Read the interface fields from flow JSON only when the caller needs them."""
+        interfaces={}
+        for r in db.execute(f"""SELECT json_extract(data,'$.input') input,
+                json_extract(data,'$.output') output,TOTAL(bytes) bytes,COUNT(*) flows
+                FROM flows WHERE {where} GROUP BY 1,2""",values):
+            rate=r['bytes']*8/seconds
+            for ident,direction in ((r['input'],'ingress'),(r['output'],'egress')):
+                entry=interfaces.setdefault(ident,dict(id=ident,name=f'ifIndex {ident}',
+                    ingress=0,egress=0,observedBps=0,flows=0))
+                entry[direction]+=rate
+                # A shared index contributes to both rates but only once to the total.
+                if direction=='ingress' or r['input']!=r['output']:
+                    entry['observedBps']+=rate
+                    entry['flows']+=r['flows']
+        return list(interfaces.values())
+
+    def interfaces(self,params):
+        start,end=self.window(params)
+        with self.connect() as db:
+            rows=self._interface_totals(db,'received>=? AND received<?',(start,end),end-start)
+        return dict(start=start,end=end,interfaces=rows)
 
     def summary(self,params,*,reader=None,intel=None):
         with self.read_snapshot(reader) as db:
@@ -236,14 +321,6 @@ class FlowStore:
                 b[direction if direction in ('ingress','egress') else 'internal']+=row['bytes']*8/width;b['flows']+=row['flows']
             def groups(field,limit=25):
                 return [dict(r) for r in db.execute(f'SELECT {field} name,TOTAL(bytes) bytes,TOTAL(packets) packets,COUNT(*) flows FROM flows WHERE {where} GROUP BY {field} ORDER BY bytes DESC LIMIT ?',[*values,limit])]
-            interfaces={}
-            for r in db.execute(f"SELECT json_extract(data,'$.input') input,json_extract(data,'$.output') output,TOTAL(bytes) bytes,COUNT(*) flows FROM flows WHERE {where} GROUP BY 1,2",values):
-                for ident,direction in ((r['input'],'ingress'),(r['output'],'egress')):
-                    entry=interfaces.setdefault(ident,dict(id=ident,name=f'ifIndex {ident}',ingress=0,egress=0,observedBps=0,flows=0))
-                    entry[direction]+=r['bytes']*8/(end-start)
-                    if direction=='ingress' or r['input']!=r['output']:
-                        entry['observedBps']+=r['bytes']*8/(end-start)
-                        entry['flows']+=r['flows']
             flows=[dict(json.loads(r['data']),id=r['id'],received=r['received']) for r in db.execute(f'SELECT id,data,received FROM flows WHERE {where} ORDER BY received DESC,id DESC LIMIT 50',values)]
             dest=groups('dst',100)
             # Use the local side of each internet flow, including both legs of a biflow.
@@ -258,7 +335,10 @@ class FlowStore:
             result=dict(mode='live',now=end*1000,minutes=(end-start)/60,start=start,end=end,series=series,
                 totals=dict(bytes=t['bytes'],packets=t['packets'],flows=t['flows'],exportRecords=t['exports'],sources=t['sources'],bps=t['bytes']*8/(end-start),pps=t['packets']/(end-start)),
                 protocols=groups('protocol'),applications=groups('application'),talkers=groups('src'),destinations=dest,topDevices=devices,
-                interfaces=list(interfaces.values()),flows=flows,flowLimit=50,flowTruncated=t['flows']>50,oldest=t['oldest'])
+                flows=flows,flowLimit=50,flowTruncated=t['flows']>50,oldest=t['oldest'])
+            # Older dashboards and API clients expect a complete snapshot by default.
+            if str(params.get('includeInterfaces','1'))!='0':
+                result['interfaces']=self._interface_totals(db,where,values,end-start)
             if params.get('endpoint'):
                 # Read totals, peers and the chart from the same WAL snapshot.
                 ip=str(ipaddress.ip_address(params['endpoint']))
@@ -432,14 +512,35 @@ class FlowStore:
             return dict(records=[dict(json.loads(r['data']),id=r['id'],received=r['received']) for r in rows],paired=bool(row['flow_key']),
                         scope='One exported record; periodic exports are separate observations.')
 
-    def history(self,days=30):
-        days=int(days)
-        if not 1<=days<=30:raise ValueError('History must be 1–30 days')
-        with self.connect() as db:
-            rows=[dict(r) for r in db.execute('SELECT CAST(bucket/3600 AS INTEGER)*3600 time,TOTAL(bytes) bytes,TOTAL(packets) packets,SUM(flows) flows FROM rollups WHERE bucket>=? GROUP BY 1 ORDER BY 1',(time.time()-days*86400,))]
-        last=int(time.time()//3600)*3600;by_time={r['time']:r for r in rows}
-        buckets=[dict(by_time.get(t,dict(time=t,bytes=0,packets=0,flows=0)),observed=t in by_time) for t in range(last-(days*24-1)*3600,last+1,3600)]
-        return dict(buckets=buckets,days=days,resolution='hour',scope='Summary counters only; raw-flow retention is configured separately.')
+    def history(self, days=30, resolution='hour', offset_days=0):
+        if resolution == 'hour':
+            table, step, months, limit = 'hourly_rollups', 3600, HISTORY_MONTHS, 366
+        elif resolution == '5m':
+            table, step, months, limit = 'rollups', 300, DETAIL_MONTHS, 30
+        else:
+            raise ValueError('History resolution must be hour or 5m')
+        days, offset_days = int(days), int(offset_days)
+        if not 1 <= days <= limit or not 0 <= offset_days < 366:
+            raise ValueError('Invalid history duration or offset')
+        now = time.time()
+        floor = history_floor(now, months, step)
+        end = (int(now) // step + 1) * step - offset_days * 86400
+        start = max(floor, end - days * 86400)
+        if start >= end:
+            raise ValueError('History offset exceeds retained interval')
+        # The tables overlap by design. Read only one, in one WAL snapshot.
+        with self.read_snapshot() as db:
+            earlier = db.execute(f'SELECT 1 FROM {table} WHERE bucket >= ? AND bucket < ? LIMIT 1',
+                                 (floor, start)).fetchone() is not None
+            rows = db.execute(f"""SELECT bucket AS time, TOTAL(bytes) AS bytes,
+                TOTAL(packets) AS packets, SUM(flows) AS flows FROM {table}
+                WHERE bucket >= ? AND bucket < ? GROUP BY bucket ORDER BY bucket""", (start, end))
+            by_time = {r['time']: dict(r, observed=True) for r in rows}
+        buckets = [by_time.get(t) or dict(time=t, bytes=0, packets=0, flows=0, observed=False)
+                   for t in range(start, end, step)]
+        return dict(buckets=buckets, days=days, resolution=resolution, offsetDays=offset_days,
+                    start=start, end=end, hasEarlier=earlier,
+                    scope='Summary counters only. Raw flow retention is configured separately.')
 
     def asn_ranking(self,params,intel,*,reader=None):
         with self.read_snapshot(reader) as db:
@@ -447,7 +548,7 @@ class FlowStore:
             groups={}
             for row in db.execute(f'SELECT dst,TOTAL(bytes) bytes,COUNT(*) flows FROM flows WHERE {where} GROUP BY dst',values):
                 origin,holder=origin_group(intel.get(row['dst'],{}))
-                label=origin or 'Unknown / local'
+                label=origin or UNKNOWN_ORIGIN
                 entry=groups.setdefault(label,dict(name=label,holder=holder,bytes=0,flows=0))
                 if holder and not entry['holder']:entry['holder']=holder
                 entry['bytes']+=row['bytes'];entry['flows']+=row['flows']

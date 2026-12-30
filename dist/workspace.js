@@ -8,7 +8,7 @@ const investigationKeys=[...Object.keys(filterDefaults),...Object.keys(rangeDefa
 let requestSerial=0, pendingRequest=null, filterTimer, brushStart=null;
 function investigationDefaults(){
  return {...filterDefaults,...rangeDefaults,compare:false,ignoreUnknownLocal:true,endpoint:'',conversationId:null,
-  flowResult:null,endpointResult:null,endpointList:null,conversation:null,history:null,viewError:null,pageSize:50,anchor:null,savedName:'',
+  flowResult:null,endpointResult:null,endpointList:null,conversation:null,history:null,historyOffset:0,viewError:null,pageSize:50,anchor:null,savedName:'',
   mapData:null,sankey:null,sankeyDirection:'all',sankeyFocus:null,sankeyTable:false};
 }
 function windowParams(){return {minutes:state.minutes,...(state.start!=null&&state.end!=null?{start:state.start,end:state.end}:{})};}
@@ -32,11 +32,11 @@ function paramsString(params){return new URLSearchParams(Object.entries(params).
 async function api(path,params={}){
  const r=await fetch(`/api/${path}?${paramsString(params)}`,{cache:'no-store',signal:AbortSignal.timeout(20000)});
  if((path==='snapshot'||params.includeContext)&&(r.status===404||(r.ok&&!r.redirected&&r.headers.get('content-type')?.startsWith('text/html')))){
-  // A missing diagram alone isn't proof this is a static demo site.
+  // A missing page API alone isn't proof this is a static demo site.
   if(params.includeContext){
    const probe=await api('snapshot',{minutes:1});
    if(probe.mode==='demo')return probe;
-   throw new Error('Diagram API unavailable');
+   throw new Error('Page API unavailable');
   }
   const error=new Error('Collector API unavailable');
   error.noCollectorAPI=true;
@@ -51,25 +51,69 @@ async function api(path,params={}){
  return data;
 }
 function diagramView(){return state.view==='map'||state.view==='sankey';}
-function requestPage(params){
- if(state.view==='map')return api('constellations',{...params,includePeers:1,includeContext:1});
- if(state.view==='sankey')return api('sankey',{...params,direction:state.sankeyDirection,includeContext:1});
- return api('snapshot',{...params,compare:state.view==='overview'&&state.compare?'1':'0'});
-}
-function acceptDiagram(result){
- const {start,end,context}=result;
- const map=state.view==='map';
- if(!context?.exporter||!(end>start)||!Array.isArray(map?result.rows:result.paths)){
-  throw new Error('Invalid diagram response');
+function usesSnapshot(){return !diagramView()&&state.view!=='history'&&state.view!=='interfaces';}
+// Only configured installations use the companion. Keep other API clients same-origin.
+let retryReportsAt=0;
+async function reportPage(path,params){
+ const config=document.querySelector?.('meta[name="simpleflow-reports"]');
+ const port=config?.content;
+ if(config?.dataset?.dashboardPort && config.dataset.dashboardPort!==location.port)return api(path,params);
+ if(location.protocol==='http:'&&/^\d{1,5}$/.test(port)&&Date.now()>=retryReportsAt){
+  try{
+   const url=new URL('/api/'+path,location.origin);
+   url.port=port;
+   url.search=paramsString(params);
+   const response=await fetch(url.href,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)});
+   if(response.ok&&response.headers.get('X-SimpleFlow-Engine')==='rust'){
+    const data=await response.json();
+    if(data.end>data.start&&(path==='snapshot'
+     ? data.mode==='live'&&data.totals&&data.exporter&&Array.isArray(data.series)&&(!Number(params.compare)||data.previous)
+     : data.context?.exporter&&Array.isArray(path==='sankey'?data.paths:data.rows)))return data;
+   }
+  }catch{ /* Retry on the collector below. */ }
+  retryReportsAt=Date.now()+30000;
  }
+ return api(path,params);
+}
+function requestPage(params){
+ if(state.view==='map')return reportPage('constellations',{...params,includePeers:1,includeContext:1});
+ if(state.view==='sankey')return reportPage('sankey',{...params,direction:state.sankeyDirection,includeContext:1});
+ if(state.view==='history')return api('history',{days:30,offsetDays:state.historyOffset,includeContext:1});
+ if(state.view==='interfaces')return api('interfaces',{...params,includeContext:1});
+ if(state.view==='overview')return reportPage('snapshot',{...params,includeInterfaces:0,compare:state.compare?'1':'0'});
+ return api('snapshot',{...params,includeInterfaces:0,compare:'0'});
+}
+function acceptPage(result){
+ if(usesSnapshot()){
+  if(result.mode!=='live'||!result.totals)throw new Error('Invalid collector response');
+  return result;
+ }
+ const {start,end,context}=result;
+ if(state.view==='history'){
+  if((result.offsetDays??0)!==state.historyOffset)throw new Error('This collector cannot serve older history.');
+  if(!context?.exporter||!Number.isFinite(context.now)||!Array.isArray(result.buckets)||!result.buckets.length){
+   throw new Error('Invalid history response');
+  }
+  state.history=result;
+  // Historical buckets must never become the raw-flow window for another page.
+  return {mode:'live',now:context.now,exporter:context.exporter};
+ }
+ if(!context?.exporter||!(end>start))throw new Error('Invalid page response');
+ const data={mode:'live',start,end,now:end*1000,minutes:(end-start)/60,exporter:context.exporter};
+ if(state.view==='interfaces'){
+  if(!Array.isArray(result.interfaces))throw new Error('Invalid interfaces response');
+  return {...data,interfaces:result.interfaces};
+ }
+ const map=state.view==='map';
+ if(!Array.isArray(map?result.rows:result.paths))throw new Error('Invalid diagram response');
  if(map)state.mapData={...result,hasTransit:context.hasTransit};
  else state.sankey=result;
- // This window drives the timestamp and drill-downs. It has no Overview totals.
- return {mode:'live',start,end,now:end*1000,minutes:(end-start)/60,exporter:context.exporter};
+ return data;
 }
 function mergeIntel(data){state.data.enrichment={...state.data.enrichment,...(data.enrichment||{})};}
 function resetInvestigation(){
  clearTimeout(filterTimer);
+ brushStart=null;
  ++requestSerial;
  state.page=0;
  state.mapData=state.anchor=state.flowResult=state.viewError=state.sankey=state.sankeyFocus=null;
@@ -89,6 +133,7 @@ function updateRoute(){
   if(v!=null&&v!==''&&v!==false&&!(v==='all'&&filterDefaults[k]==='all'))p[k]=v;
  }
  if(state.view==='sankey'&&state.sankeyDirection!=='all')p.sankeyDirection=state.sankeyDirection;
+ if(state.view==='history'&&state.historyOffset)p.offsetDays=state.historyOffset;
  if(state.view==='overview'&&state.compare)p.compare=true;
  if(state.view==='endpoint')p.endpoint=state.endpoint;
  if(state.view==='conversation'&&state.conversationId)p.id=state.conversationId;
@@ -115,6 +160,8 @@ function readRoute(){
  const view=['landscape','constellations'].includes(requested)?'map':requested;
  if(['overview','sankey','map','flows','endpoints','endpoint','conversation','history','interfaces','exporter','diagnostics'].includes(view))state.view=view;
  const p=new URLSearchParams(query||'');
+ const offset=Number(p.get('offsetDays'));
+ state.historyOffset=view==='history'&&offset>=0&&offset<=360&&offset%30===0?offset:0;
  restoreInvestigation(Object.fromEntries(p));
  const direction=p.get('sankeyDirection');
  state.sankeyDirection=['Ingress','Egress'].includes(direction)?direction:'all';
@@ -172,6 +219,7 @@ async function loadInvestigation(serial=requestSerial){
   if(state.view==='endpoint')state.endpointResult=demoEndpoint(state.endpoint);
   if(state.view==='conversation'){const r=state.data.flows.find(r=>r.id===Number(state.conversationId));state.conversation=r?{records:state.data.flows.filter(x=>x.id===r.id||(r.flowRecordId&&r.flowRecordId===x.flowRecordId)),paired:!!r.flowRecordId}:null;}
   if(state.view==='history'){
+   state.historyOffset=0;
    const hour=Math.floor(Date.now()/3600000)*3600;
    state.history={days:30,buckets:Array.from({length:720},(_,i)=>{
     const bytes=Math.round(6e9*(.7+.3*Math.sin(i/24)));
@@ -188,11 +236,11 @@ async function loadInvestigation(serial=requestSerial){
   mergeIntel(result);
  }
  if(state.view==='endpoints'){state.endpointList=await read('endpoints',{...resultWindow(),offset:state.page*state.pageSize,limit:state.pageSize});mergeIntel(state.endpointList);}
- if(state.view==='endpoint'){state.endpointResult=await read('endpoint',{...resultWindow(),ip:state.endpoint});mergeIntel(state.endpointResult);}
+ if(state.view==='endpoint'){state.endpointResult=await read('endpoint',{...resultWindow(),ip:state.endpoint,includeInterfaces:0});mergeIntel(state.endpointResult);}
  if(state.view==='conversation'){state.conversation=await read('conversation',{id:state.conversationId});mergeIntel(state.conversation);}
- if(state.view==='history')state.history=await read('history',{days:30});
 }
 async function refreshInvestigation(){
+ if(state.view==='history'&&!state.demo)return loadData();
  // Switching direction must use the exact window of the displayed Sankey.
  if(diagramView()&&!state.demo)return loadData(false,false,resultWindow());
  const serial=pendingRequest=++requestSerial;
@@ -285,13 +333,22 @@ function historyView(){
  if(!h)return empty('Loading history','Reading hourly summary counters…');
  const total=h.buckets.reduce((sum,row)=>sum+row.bytes,0);
  const observed=h.buckets.filter(row=>row.observed!==false).length;
+ const offset=h.offsetDays||0;
+ const stamp=b=>new Date(b.time*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
+ const controls=h.hasEarlier||offset?`<div class="history-key">
+  <button id="history-older" class="btn" data-history-offset="${offset+30}" ${h.hasEarlier?'':'disabled'}>Older</button>
+  <button id="history-newer" class="btn" data-history-offset="${Math.max(0,offset-30)}" ${offset?'':'disabled'}>Newer</button>
+  <button id="history-latest" class="btn" data-history-offset="0" ${offset?'':'disabled'}>Latest</button>
+  <span>${stamp(h.buckets[0])} – ${stamp(h.buckets.at(-1))}</span>
+ </div>`:'';
  return `<section class="panel history-panel">
-  <div class="panel-head"><div><h2>30-day traffic history</h2><p>Select an hour or use the arrow keys to see its total in local time.</p></div>
+  <div class="panel-head"><div><h2>Traffic history</h2><p>Select an hour or use the arrow keys to see its total in local time.</p></div>
    <strong title="${total.toLocaleString('en-US')} bytes">${bytes(total)}</strong>
   </div>
+  ${controls?`<div class="history-calendar">${controls}</div>`:''}
   ${historyCalendar(h.buckets)}
-  <div class="table-foot"><span>${observed} of ${h.buckets.length} hours recorded</span><span>${state.demo?'Simulated history':'Hourly totals from five-minute summaries'}</span></div>
- </section><div class="notice">Export history saves hourly totals. Individual flow details are available only while the raw records are retained.</div>`;
+  <div class="table-foot"><span>${observed} of ${h.buckets.length} hours recorded</span><span>${state.demo?'Simulated history':'Hourly totals'}</span></div>
+ </section><div class="notice">Export history saves the hours shown. Individual flow details are available only while the raw records are retained.</div>`;
 }
 function alertsPanel(){const alerts=state.data.exporter.alerts||[];return alerts.length?`<div class="alert-stack">${alerts.map(a=>`<div class="notice warning" role="alert">${icon('bell')}<strong>${escapeHtml(a.id)}</strong> ${escapeHtml(a.message)}</div>`).join('')}</div>`:'';}
 function comparisonPanel(){const p=state.data.previous;const controls=`<div class="investigation-controls"><label><input id="compare-period" type="checkbox" ${state.compare?'checked':''}> Compare previous period</label><span>Drag on the chart to select a range.</span><button class="panel-link" data-action="select-interval">Choose interval</button>${headingActions()}</div>`;if(!p)return controls;const current=state.data.totals.bytes,previous=p.totals.bytes,delta=previous?(current/previous-1)*100:null;return `${controls}<div class="notice"><strong>${bytes(current)}</strong> this period · <strong>${bytes(previous)}</strong> previous period · ${delta==null?'No previous baseline':`${delta>=0?'+':''}${delta.toFixed(1)}%`} ${state.demo?'(simulated comparison)':''}</div>`;}
@@ -345,10 +402,16 @@ function attachInvestigationEvents(){
  attachHistoryEvents();
  document.addEventListener('click',async e=>{
   const t=e.target.closest('button,[data-endpoint],[data-record-details],[data-endpoint-flows]');if(!t)return;
+  if(t.dataset.historyOffset!==undefined&&state.view==='history'){
+   state.historyOffset=Number(t.dataset.historyOffset);
+   state.history=null;
+   await refreshInvestigation();
+   return;
+  }
   if(t.dataset.endpoint){openEndpoint(t.dataset.endpoint);return;}
   if(t.dataset.endpointFlows){exploreFlows({flowEndpoint:t.dataset.endpointFlows});return;}
   if(t.dataset.recordDetails){inspectFlow(t.dataset.recordDetails);return;}
-  if(t.dataset.origin){if(!t.dataset.origin.startsWith('AS')){showToast('These destinations have no cached public origin ASN.');return;}exploreFlows({destinationOrigin:t.dataset.origin});return;}
+  if(t.dataset.origin){exploreFlows({destinationOrigin:t.dataset.origin});return;}
   switch(t.dataset.action){
    case 'clear-context':state.flowEndpoint=state.destinationOrigin='';resetInvestigation();await refreshInvestigation();break;
    case 'apply-filters':resetInvestigation();await refreshInvestigation();break;
@@ -384,6 +447,33 @@ function attachInvestigationEvents(){
    await loadData();
   }
  });
- document.addEventListener('pointerdown',e=>{const chart=e.target.closest('#traffic-chart');if(!chart)return;const box=chart.getBoundingClientRect();brushStart={x:e.clientX,left:box.left,width:box.width,geometry:chartGeometry(box)};chart.setPointerCapture?.(e.pointerId);});
- document.addEventListener('pointerup',e=>{if(!brushStart)return;const b=brushStart;brushStart=null;if(Math.abs(e.clientX-b.x)<8)return;const index=x=>Math.max(0,Math.min(47,Math.floor(((x-b.left)/b.width*b.geometry.width-b.geometry.left)/(b.geometry.width-b.geometry.left-b.geometry.right)*48)));const lo=Math.min(index(b.x),index(e.clientX)),hi=Math.max(index(b.x),index(e.clientX));const series=state.data.series;if(!series[lo])return;const width=chartBinSeconds(state.data);clearFilters();state.start=series[lo].time/1000;state.end=series[hi+1]?series[hi+1].time/1000:(state.data.end??series[hi].time/1000+width);resetInvestigation();navigate('flows');});
+ document.addEventListener('pointerdown',e=>{
+  if(e.button!==0||e.isPrimary===false)return;
+  const chart=e.target.closest('#traffic-chart');
+  if(!chart)return;
+  const point=chartPoint(chart,e.clientX);
+  if(!point)return;
+  chart.setPointerCapture?.(e.pointerId);
+  brushStart={chart,pointerId:e.pointerId,x:e.clientX,index:point.index,data:state.data};
+ });
+ function cancelBrush(e){
+  if(brushStart?.pointerId===e.pointerId)brushStart=null;
+ }
+ document.addEventListener('pointercancel',cancelBrush);
+ document.addEventListener('lostpointercapture',cancelBrush);
+ window.addEventListener('blur',()=>{brushStart=null;});
+ document.addEventListener('pointerup',e=>{
+  const b=brushStart;
+  if(!b||b.pointerId!==e.pointerId)return;
+  brushStart=null;
+  if(state.view!=='overview'||!b.chart.isConnected||state.data!==b.data||Math.abs(e.clientX-b.x)<8)return;
+  const point=chartPoint(b.chart,e.clientX);
+  if(!point)return;
+  const lo=Math.min(b.index,point.index),hi=Math.max(b.index,point.index);
+  const {series,end}=b.data;
+  clearFilters();
+  state.start=series[lo].time/1000;
+  state.end=series[hi+1]?series[hi+1].time/1000:(end??series[hi].time/1000+chartBinSeconds(b.data));
+  navigate('flows');
+ });
 }

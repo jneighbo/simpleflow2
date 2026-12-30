@@ -67,4 +67,31 @@ checked=cell(719);
 buckets.shift();
 buckets.push({time:start+720*3600,bytes:456,observed:true});
 assert.match(context.historyView(),/456 bytes.* checked data-latest/);
-console.log('History checks passed for all 720 hours, gaps, daylight saving, focus, and refresh.');
+assert.doesNotMatch(html,/data-history-offset/);
+context.state.history={buckets,offsetDays:30,hasEarlier:true};
+const older=context.historyView();
+assert.match(older,/id="history-older"[^>]*data-history-offset="60"/);
+assert.match(older,/id="history-newer"[^>]*data-history-offset="0"/);
+context.state.history={buckets:buckets.slice(0,120),offsetDays:360,hasEarlier:false};
+const oldest=context.historyView();
+assert.match(oldest,/id="history-older"[^>]*disabled/);
+assert.match(oldest,/id="history-newer"[^>]*data-history-offset="330"/);
+assert.match(oldest,/120 hours recorded/);
+assert.doesNotMatch(oldest,/30-day traffic history/);
+async function checkHistoryPaging(){
+ context.state.view='history';
+ context.state.historyOffset=30;
+ context.api=async(path,params)=>{
+  assert.equal(path,'history');
+  assert.equal(params.days,30);
+  assert.equal(params.offsetDays,30);
+  assert.equal(params.includeContext,1);
+  return {offsetDays:30,buckets,context:{exporter:{status:'healthy',port:2055},now:Date.now()}};
+ };
+ context.acceptPage(await context.requestPage({minutes:15}));
+ assert.equal(context.state.history.offsetDays,30);
+ assert.throws(()=>context.acceptPage({buckets}),/cannot serve older history/);
+ assert.equal(context.state.history.offsetDays,30);
+ console.log('History checks passed for paging, hourly totals, gaps, daylight saving, focus, and refresh.');
+}
+checkHistoryPaging().catch(error=>{console.error(error);process.exitCode=1;});

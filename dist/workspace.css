@@ -2,14 +2,21 @@
 
 /* One fluid column per hour. Empty cells fall outside the window or the local clock. */
 .history-panel .panel-head strong{font-size:1.125rem;font-weight:550;color:var(--ink)}
+/* Keep the calendar and its key on the same ramp. */
+.history-calendar{--quiet:#e0eee5;--steady:#53b284;--busy:#003b28}
+[data-theme="dark"] .history-calendar{--quiet:#283c35;--steady:#219a70;--busy:#c3ffab}
+[data-theme="ocean"] .history-calendar{--quiet:#e3eefb;--steady:#449ded;--busy:#071958}
+[data-theme="midnight"] .history-calendar{--quiet:#292c48;--steady:#7960ec;--busy:#ffe3ff}
 .history-calendar{padding:0 clamp(10px,2vw,21px);font-variant-numeric:tabular-nums}
 .history-key{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.6875rem;margin-bottom:12px}
-.history-key i{width:4rem;height:.65rem;border-radius:3px;background:linear-gradient(90deg,var(--line),var(--volume-bar))}
+.history-key i{width:4rem;height:.65rem;border-radius:3px;background:linear-gradient(90deg,var(--quiet),var(--steady) 40%,var(--busy))}
 .history-key i.missing{width:.85rem;margin-left:6px}
 .history-row{display:grid;grid-template-columns:3.75em repeat(24,minmax(0,1fr));gap:2px;margin-top:2px;font-size:.6875rem;line-height:1.4}
 .history-row>div{display:flex;gap:1px;min-width:0}
 .history-clock{font-family:var(--mono);margin-bottom:5px}
-.history-hour{appearance:none;flex:1;min-width:0;margin:0;border:0;padding:0;border-radius:3px;cursor:pointer;background:color-mix(in srgb,var(--volume-bar) var(--intensity),var(--line))}
+.history-hour{appearance:none;flex:1;min-width:0;margin:0;border:0;padding:0;border-radius:3px;cursor:pointer;
+ --lower:color-mix(in srgb,var(--quiet),var(--steady) clamp(0%,var(--intensity) * 2.5,100%));
+ background:color-mix(in srgb,var(--lower),var(--busy) clamp(0%,(var(--intensity) - 40%) / .6,100%))}
 .history-calendar .missing{background:repeating-linear-gradient(135deg,var(--line) 0 1px,transparent 1px 4px)}
 .history-hour:is(:checked,:hover,:focus-visible){outline:2px solid var(--ink);outline-offset:-1px}
 .history-hour:focus-visible{outline-offset:1px}

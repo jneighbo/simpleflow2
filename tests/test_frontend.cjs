@@ -60,15 +60,18 @@ function trafficAxis(){
 }
 vm.runInContext('state.data={minutes:1,totals:{flows:1},series:[{time:0,ingress:1234567,egress:0,internal:0,flows:1}]}',context);
 assert.deepEqual(trafficAxis(),['0.0 Mbps','0.4 Mbps','0.8 Mbps','1.1 Mbps','1.5 Mbps']);
-assert(vm.runInContext('chartTooltip(state.data.series[0])',context).includes('9.259 MB'));
+assert(vm.runInContext('chartTooltip(state.data.series[0])',context).includes('9.3 MB'));
 const chartMarkup=vm.runInContext('trafficChart()',context);
 assert(/id="chart-tip"[^>]* hidden/.test(chartMarkup));
 assert(chartMarkup.includes('id="chart-tip"')&&chartMarkup.indexOf('id="chart-tip"')<chartMarkup.indexOf('id="traffic-chart"'));
-assert(chartMarkup.includes('Average')&&chartMarkup.includes('1.235 Mbps'));
+assert(chartMarkup.includes('Average')&&chartMarkup.includes('1.2 Mbps'));
+const avg=vm.runInContext('state.data.series[0]={time:0,ingress:1040000,egress:2040000,internal:40000};chartTooltip()',context);
+assert.deepEqual(avg.match(/[0-9.]+ Mbps/g),['1.0 Mbps','2.0 Mbps','0.0 Mbps','3.1 Mbps']);
+vm.runInContext('Object.assign(state.data.series[0],{egress:0,internal:0,flows:1})',context);
 const selectedInterval=vm.runInContext('chartTooltip({time:0,ingress:8000000,egress:4000000,internal:2000000})',context);
 assert(selectedInterval.includes('60 s interval'));
 for(const [label,value] of [['Ingress',60],['Egress',30],['Internal / transit',15],['Total',105]]){
- assert(selectedInterval.includes(label+'</small><strong>'+value+' MB</strong>'));
+ assert(selectedInterval.includes(label+'</small><strong>'+value+'.0 MB</strong>'));
 }
 vm.runInContext('state.data.series[0].ingress=0',context);
 assert.deepEqual(trafficAxis(),['0.0 Mbps','0.1 Mbps','0.2 Mbps','0.3 Mbps','0.4 Mbps']);
@@ -221,6 +224,9 @@ vm.runInContext("state.search='';downloadDemoCSV()", context);
  assert.equal(vm.runInContext('state.sankeyDirection',context),'all');
  await investigationChecks();
  await filteredExportChecks();
+ require('./demo_pairs.cjs')(context.demoData);
+ await require('./range_refresh.cjs')();
+ await require('./chart_interactions.cjs')();
  await startupChecks();
  console.log('Frontend checks passed: themes, Overview, escaping, sidebar, AS ranking, device usage, Sankey, demo, scoped exports, filters, and refresh handling.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

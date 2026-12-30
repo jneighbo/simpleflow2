@@ -20,8 +20,10 @@ const rate = n => {const v=unit(n||0,1000,['bps','Kbps','Mbps','Gbps']);return `
 const decimalUnit = (n,label) => `${new Intl.NumberFormat('en-US',{maximumSignificantDigits:4}).format(n||0)} ${label}`;
 const megabits = n => decimalUnit(n/1e6,'Mbps');
 const megabytes = n => decimalUnit(n/1e6,'MB');
+const chartMagnitude = new Intl.NumberFormat('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
 const chartBinSeconds = d => d.minutes*60/Math.max(1,d.series.length);
 const timeLabel = t => new Date(t).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
+const chartDate = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
 const pct = (n,total) => total ? (n/total*100).toFixed(1) : '0.0';
 const palette=Array.from({length:5},(_,i)=>`var(--series-${i+1})`);
 const state={view:'overview',paused:false,chart:'bandwidth',page:0,data:null,demo:false,connection:'connecting',mobile:false,sidebarCollapsed:false,...investigationDefaults()};
@@ -51,10 +53,26 @@ function demoData(minutes,start=null,end=null){
   const volume=(.55+.24*Math.sin(phase*12)+.35*Math.exp(-Math.pow((phase-.66)*8,2)))* (incoming?1.7:.7);
   const b=Math.round((14e6+rand()*170e6)*volume*(s[0]==='DNS'?.32:s[0]==='NTP'?.1:1)*(minutes/60));
   const received=(now-minutes*60000+(bin+rand())*minutes*60000/48)/1000;
-  records.push({id:i+1,src:incoming?remote:host,dst:incoming?host:remote,srcPort:incoming?s[1]:49152+Math.floor(rand()*12000),dstPort:incoming?49152+Math.floor(rand()*12000):s[1],protocol:s[2],protocolNumber:s[2]==='TCP'?6:s[2]==='UDP'?17:1,
-   bytes:b,packets:Math.round(b/(780+rand()*400)),duration:Math.round((1+rand()*180)*100)/100,flags:s[2]==='TCP'?[16,18,24,17][Math.floor(rand()*4)]:0,tos:0,dscp:rand()>.94?46:0,input:incoming?1:2,output:incoming?2:1,srcAs:incoming?64500:64512,dstAs:incoming?64512:64500,srcMask:24,dstMask:24,nextHop:'10.10.0.1',version:9,domain:0,sampling:1,received,exportTime:received-.5,application:s[0],direction:incoming?'Ingress':'Egress'});
+  // Keep the seeded counter samples stable. Both directions belong to one IPFIX
+  // export, so only the forward leg defines the endpoints, timing and service.
+  const ephemeral=49152+Math.floor(rand()*12000),packets=Math.round(b/(780+rand()*400));
+  const duration=Math.round((1+rand()*180)*100)/100;
+  const flags=s[2]==='TCP'?[16,18,24,17][Math.floor(rand()*4)]:0,dscp=rand()>.94?46:0;
+  const leg={id:i+1,bytes:b,packets,dscp,tos:dscp<<2};
+  if(i%2===1){
+   const a=records[i-1];
+   records.push({...a,...leg,biflowLeg:'reverse',direction:a.direction==='Ingress'?'Egress':'Ingress',
+    src:a.dst,dst:a.src,srcPort:a.dstPort,dstPort:a.srcPort,srcMask:a.dstMask,dstMask:a.srcMask,
+    srcAs:a.dstAs,dstAs:a.srcAs,input:a.output,output:a.input,flags:a.protocol==='TCP'?flags:0});
+   continue;
+  }
+  const remoteAs=64500+destinations.indexOf(remote);
+  records.push({...leg,flowRecordId:'demo-'+i,biflowLeg:'forward',direction:incoming?'Ingress':'Egress',
+   src:incoming?remote:host,dst:incoming?host:remote,srcPort:incoming?s[1]:ephemeral,dstPort:incoming?ephemeral:s[1],
+   srcAs:incoming?remoteAs:64512,dstAs:incoming?64512:remoteAs,srcMask:24,dstMask:24,input:incoming?1:2,output:incoming?2:1,
+   protocol:s[2],protocolNumber:s[2]==='TCP'?6:s[2]==='UDP'?17:1,application:s[0],flags,
+   duration,durationScope:'shared conversation',nextHop:'10.10.0.1',version:10,domain:0,sampling:1,received,exportTime:received-.5});
  }
- for(let i=0;i<records.length;i+=2){const a=records[i],b=records[i+1];a.flowRecordId=b.flowRecordId='demo-'+i;a.biflowLeg='forward';b.biflowLeg='reverse';Object.assign(b,{src:a.dst,dst:a.src,srcPort:a.dstPort,dstPort:a.srcPort,protocol:a.protocol,protocolNumber:a.protocolNumber,application:a.application,received:a.received,direction:a.direction==='Ingress'?'Egress':'Ingress',duration:a.duration,durationScope:'shared conversation'});a.durationScope='shared conversation';a.version=b.version=10;b.flags=a.protocol==='TCP'?b.flags:0;}
  if(start!=null&&end!=null){
   records=records.filter(r=>r.received>=start&&r.received<end);
   minutes=(end-start)/60;
@@ -84,11 +102,19 @@ function demoData(minutes,start=null,end=null){
  const enrichment={};
  hosts.forEach((ip,i)=>enrichment[ip]={hostname:`workstation-${i+1}.example`,dnsStatus:'resolved',bgpStatus:'not_applicable',asns:[],prefix:null});
  destinations.forEach((ip,i)=>enrichment[ip]={hostname:`edge-${i+1}.service.example`,dnsStatus:'resolved',bgpStatus:'resolved',asns:[{asn:64500+i,holder:['Example Cloud','Example Network','Example Transit'][i%3]}],prefix:ip.split('.').slice(0,3).join('.')+'.0/24',source:'Simulated data',bgpUpdated:now/1000});
- return {mode:'demo',now,minutes,start:rangeStart/1000,end:end??now/1000,enrichment,enrichmentStatus:{rdns:true,asn:true,pending:0,errors:0},totals:{bytes:totalBytes,packets,flows:records.length,exportRecords:records.length/2,sources:Object.keys(talkers).length,bps:totalBytes*8/(minutes*60),pps:packets/(minutes*60)},series,protocols:sorted(protocols),applications:sorted(apps),talkers:sorted(talkers),topDevices:sorted(devices).slice(0,5),interfaces:Object.values(interfaces),flows:records.sort((a,b)=>b.received-a.received),flowLimit:2400,flowTruncated:false,exporter:{name:'edge-router-01',ip:'10.10.0.1',port:2055,lastSeen:now/1000,versions:[10],status:'healthy',uptime:1284576,retentionHours:24,networks:['10.10.0.0/16'],stats:{datagrams:82416,records:2184602,malformed_datagrams:0,rejected_exporter_datagrams:0,sequence_missing_packets:0,unknown_template_sets:0,options_records:1284},templates:[{id:256,version:9,domain:0,fields:19,options:false,age:17},{id:257,version:9,domain:0,fields:5,options:true,age:17}],lastError:null}};
+ return {mode:'demo',now,minutes,start:rangeStart/1000,end:end??now/1000,enrichment,enrichmentStatus:{rdns:true,asn:true,pending:0,errors:0},totals:{bytes:totalBytes,packets,flows:records.length,exportRecords:records.length/2,sources:Object.keys(talkers).length,bps:totalBytes*8/(minutes*60),pps:packets/(minutes*60)},series,protocols:sorted(protocols),applications:sorted(apps),talkers:sorted(talkers),topDevices:sorted(devices).slice(0,5),interfaces:Object.values(interfaces),flows:records.sort((a,b)=>b.received-a.received),flowLimit:2400,flowTruncated:false,exporter:{name:'edge-router-01',ip:'10.10.0.1',port:2055,lastSeen:now/1000,versions:[10],status:'healthy',uptime:1284576,retentionHours:24,networks:['10.10.0.0/16'],stats:{datagrams:82416,records:2184602,malformed_datagrams:0,rejected_exporter_datagrams:0,sequence_missing_packets:0,unknown_template_sets:0,options_records:1284},templates:[{id:256,version:10,domain:0,fields:19,options:false,age:17},{id:257,version:10,domain:0,fields:5,options:true,age:17}],lastError:null}};
 }
 
 async function loadData(initial=false,automatic=false,params=windowParams()){
  const previousStatus=state.data?.exporter.status;
+ // Key the snapshot by the selected range, including explicit start/end times.
+ // A diagram can also request fixed bounds for the current rolling range.
+ const selection=paramsString(windowParams());
+ if(!state.demo&&state.data&&state.snapshotRange!==selection){
+  // Never leave the previous chart under a new range while waiting or offline.
+  state.data={mode:'live',minutes:state.minutes,now:state.data.now,exporter:state.data.exporter};
+  render();
+ }
  const serial=pendingRequest=++requestSerial;
  try{
   const response=state.demo?{mode:'demo'}:await requestPage(params);
@@ -96,12 +122,11 @@ async function loadData(initial=false,automatic=false,params=windowParams()){
   if(response.mode==='demo'){
    state.demo=true;
    state.data=demoData(state.minutes,state.start,state.end);
-  }else if(diagramView())state.data=acceptDiagram(response);
-  else if(response.mode==='live'&&response.totals)state.data=response;
-  else throw new Error('Invalid collector response');
+  }else state.data=acceptPage(response);
+  state.snapshotRange=selection;
   state.connection='connected';
   state.viewError=null;
-  if(state.demo||!diagramView()){
+  if(state.demo||usesSnapshot()){
    try{await loadInvestigation(serial);}catch(e){if(serial===requestSerial)state.viewError=e.message;}
   }
  }catch(error){
@@ -142,9 +167,20 @@ function chartGeometry(box={}){
  const left=(state.chart==='flows'||compact?63:104)*scale;
  return {width,height,left,right:10*scale,top:14*scale,bottom:36*scale,scale,compact};
 }
+// The graph plots the first and last samples at opposite ends of the axis.
+// Resolve both the crosshair and the drag endpoints to the nearest sample.
+function chartPoint(chart,clientX){
+ const box=chart.getBoundingClientRect(),{width,left,right}=chartGeometry(box);
+ const last=state.data.series.length-1,span=width-left-right;
+ if(last<0||span<=0)return null;
+ const index=Math.max(0,Math.min(last,Math.round((clientX-box.left-left)/span*last)));
+ return {index,x:left+index/Math.max(1,last)*span};
+}
 let chartObserver,chartPointer;
 function watchTrafficChart(){
  chartObserver?.disconnect();
+ // Re-rendering replaces the element that owns pointer capture.
+ brushStart=null;
  if(state.view!=='overview'||typeof ResizeObserver==='undefined'){chartPointer=null;return;}
  const chart=document.getElementById('traffic-chart');
  if(!chart){chartPointer=null;return;} // Overview may still be waiting for its first snapshot.
@@ -196,7 +232,7 @@ function sidebar(){
   <div class="nav-label spaced">COLLECT</div>
   ${navItem('exporter','Exporter','1')}
   ${navItem('diagnostics','Diagnostics')}
-  <div class="sidebar-bottom"><button id="nav-guide" class="nav-item" data-action="guide" aria-label="Collector guide" title="Collector guide">${sidebarIcon('guide')}<span class="nav-text">Collector guide</span></button><div class="collector-state"><div class="eyebrow"><span class="pulse"></span>${state.demo?'DEMO WORKSPACE':state.connection==='disconnected'?'COLLECTOR OFFLINE':'LOCAL COLLECTOR'}</div><p>${state.demo?'A little clarity. A lot of insight.':e.status==='healthy'?'Your exporter is connected.':'Waiting for export packets.'}</p><small>${state.demo?'Explore with sample traffic':'UDP / '+e.port+' · one exporter'}</small></div><div class="side-footer"><div class="avatar">OP</div><div><strong>Network operator</strong><small>SimpleFlow / v2.0</small></div></div></div>
+  <div class="sidebar-bottom"><button id="nav-guide" class="nav-item" data-action="guide" aria-label="Collector guide" title="Collector guide">${sidebarIcon('guide')}<span class="nav-text">Collector guide</span></button><div class="collector-state"><div class="eyebrow"><span class="pulse"></span>${state.demo?'DEMO WORKSPACE':state.connection==='disconnected'?'COLLECTOR OFFLINE':'LOCAL COLLECTOR'}</div><p>${state.demo?'A little clarity. A lot of insight.':e.status==='healthy'?'Your exporter is connected.':'Waiting for export packets.'}</p><small>${state.demo?'Explore with sample traffic':'UDP / '+e.port+' · one exporter'}</small></div><div class="side-footer"><div class="avatar">OP</div><div><strong>Network operator</strong><small>SimpleFlow / v2.1</small></div></div></div>
  </aside>`;
 }
 function headingActions(){
@@ -237,16 +273,19 @@ function render(){
  const chartScroll=document.querySelector('.sankey-scroll')?.scrollLeft||0;
  const pathScroll=document.querySelector('.sankey-table')?.scrollTop||0;
  const active=document.activeElement;
- const focus=active?.id&&active.matches('input,select,.device-row,.sidebar button,.sidebar a,.sankey-panel button')?{id:active.id,start:active.selectionStart,end:active.selectionEnd}:null;
+ const focus=active?.id&&active.matches('input,select,.device-row,.sidebar button,.sidebar a,.sankey-panel button,.history-panel button')?{id:active.id,start:active.selectionStart,end:active.selectionEnd}:null;
  const data=state.data,e=data.exporter;const titles={overview:'Overview',sankey:'Sankey',map:'Map',flows:'Flow explorer',interfaces:'Interfaces',exporter:'Exporter',diagnostics:'Diagnostics',endpoints:'Endpoints',endpoint:'Endpoint',conversation:'Conversation',history:'History'};
- const awaitingSnapshot=!data.totals&&!diagramView();
+ const pageData=state.view==='history'?state.history:state.view==='interfaces'?data.interfaces:data.totals;
+ const awaitingSnapshot=!diagramView()&&(!pageData||(!state.snapshotRange&&state.connection==='disconnected'));
+ const hasSnapshot=state.view==='map'?state.mapData:state.view==='sankey'?state.sankey:!awaitingSnapshot;
  document.title=`${titles[state.view]} · SimpleFlow`;
  document.getElementById('app').innerHTML=`
  ${sidebar()}
  <div class="main-shell"><header class="topbar"><div class="breadcrumbs"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="${state.mobile}">${sidebarIcon('menu')}</button><span>Workspace</span>${icon('chevron')}<strong>${titles[state.view]}</strong></div><div class="topbar-right">${themeSelector()}${textSizeSelector()}<span class="updated">${state.paused?'REFRESH PAUSED':'UPDATED '+timeLabel(data.now)}</span><span class="tag ${state.demo?'amber':state.connection==='disconnected'?'amber':'green'}"><span class="${state.demo?'demo-dot':'pulse'}"></span>${state.demo?'Demo data':state.connection==='disconnected'?'Disconnected':'Live collector'}</span><div class="top-separator"></div><button class="icon-btn" data-action="guide" aria-label="Open help">${icon('help')}</button><div class="user-avatar" aria-label="Network operator">OP</div></div></header>
  <main class="page">${pageHeading()}
+ ${awaitingSnapshot&&state.view==='overview'?headingActions():''}
  ${state.start!=null&&!(state.demo&&state.view==='map')&&!['history','conversation'].includes(state.view)?`<div class="notice">Selected interval · ${new Date(state.start*1000).toLocaleString()} – ${new Date(state.end*1000).toLocaleString()} <button class="panel-link" data-action="clear-range">Clear interval</button></div>`:''}
- ${state.connection==='disconnected'?`<div class="notice warning">${icon('info')}The collector is unreachable. ${(state.view==='map'?state.mapData:state.view==='sankey'?state.sankey:data.totals?.flows)?'Showing the last successful snapshot.':'Check the collector and refresh this page.'}</div>`:''}
+ ${state.connection==='disconnected'?`<div class="notice warning" role="alert">${icon('info')}The collector is unreachable. ${hasSnapshot?'Showing the last successful snapshot.':'No snapshot is available for this range.'} <button class="panel-link" data-action="retry">Retry</button></div>`:''}
  ${awaitingSnapshot?(state.connection==='disconnected'?'':empty('Loading '+titles[state.view],'Reading the selected interval…')):
    state.view==='overview'?alertsPanel()+comparisonPanel()+overview():state.view==='map'?investigationError()+'<div id="map-host"></div>':state.view==='sankey'?sankeyView():state.view==='flows'?enhancedFlowExplorer():state.view==='endpoints'?endpointsView():state.view==='endpoint'?endpointView():state.view==='conversation'?conversationView():state.view==='history'?historyView():state.view==='interfaces'?interfaceView():state.view==='exporter'?exporterView():enhancedDiagnostics()}
  <footer class="page-footer"><span>${icon('shield')}${state.demo?'Demonstration workspace · all traffic is simulated':'Stored locally · raw, unscaled export counters'}</span><span>Made for the details. Built for clarity. <span class="mono">SIMPLEFLOW</span></span></footer></main></div>`;
@@ -298,12 +337,16 @@ function trafficPlot({width,height,left,right,top,bottom,scale,compact}){
  }).join('');
  // Show fewer timestamps when the chart is narrow or text is enlarged.
  const last=d.series.length-1,span=width-left-right;
- const step=[8,12,16,24].find(n=>span*n/48>=76*scale)||48;
+ const multiDay=d.minutes>1440;
+ // The last gap is one sample shorter. Even that gap should span a day
+ // when the axis uses dates, including for a custom multi-day interval.
+ const step=[8,12,16,24].find(n=>span*n/48>=76*scale&&(!multiDay||(n-1)*binSeconds>=86400))||48;
  const timeAxis=d.series.map((p,i)=>{
   if(i!==last&&i%step!==0)return '';
   const x=left+span*i/Math.max(1,last);
   const anchor=i===last&&i>0?'end':i===0&&span>=94*scale?'start':'middle';
-  return `<text class="chart-axis" x="${x}" y="${height-10*scale}" text-anchor="${anchor}">${timeLabel(p.time)}</text>`;
+  const label=multiDay?chartDate.format(p.time):timeLabel(p.time);
+  return `<text class="chart-axis" x="${x}" y="${height-10*scale}" text-anchor="${anchor}">${label}</text>`;
  }).join('');
  const colors=flowMode?['var(--flow-rate)']:['var(--down)','var(--up)','var(--internal)'];
  const graph=keys.map((k,idx)=>{const pts=d.series.map((p,i)=>[left+(width-left-right)*i/Math.max(1,d.series.length-1),base-(base-top)*get(p,k)/max]);const path=smoothPath(pts);return path?`<path d="${path} L${width-right},${base} L${left},${base} Z" fill="url(#area${idx})"/><path d="${path}" stroke="${colors[idx]}" stroke-width="2" fill="none"/>`:'';}).join('');
@@ -321,7 +364,8 @@ function trafficChart(){
 function chartTooltip(row=null){
  const d=state.data,seconds=chartBinSeconds(d);
  const cell=(label,value,color='')=>`<div><small>${color?`<i class="legend-dot" style="--c:var(--${color})"></i>`:''}${label}</small><strong>${value}</strong></div>`;
- const context=row?cell(decimalUnit(seconds,'s')+' interval',new Date(row.time).toLocaleTimeString('en-US',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'}))
+ const interval=seconds>=3600?decimalUnit(seconds/3600,'h'):decimalUnit(seconds,'s');
+ const context=row?cell(d.minutes>=1440?chartDate.format(row.time)+' · '+interval:interval+' interval',new Date(row.time).toLocaleTimeString('en-US',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'}))
   :cell('Full range','Average');
  if(state.chart==='flows'){
   const rate=row?row.flows/seconds:d.totals.flows/(d.minutes*60);
@@ -329,7 +373,7 @@ function chartTooltip(row=null){
  }
  // The series stores bits/s. A hovered interval shows transferred MB, not Mbps.
  const value=key=>row?(row[key]||0)*seconds/8:d.series.reduce((sum,p)=>sum+p[key],0)/Math.max(1,d.series.length);
- const format=row?megabytes:megabits;
+ const format=n=>chartMagnitude.format(n/1e6)+(row?' MB':' Mbps');
  const down=value('ingress'),up=value('egress'),other=value('internal');
  return context+cell('Ingress',format(down),'down')+cell('Egress',format(up),'up')+
   cell('Internal / transit',format(other),'internal')+cell('Total',format(down+up+other));
@@ -374,13 +418,25 @@ function interfaceView(){
  return `${statusStrip()}<div class="notice">${icon('info')}Interfaces are identified by exported SNMP ifIndex. Rates use the selected time window. When input and output share an interface, both rates include that traffic.${d.interfaces.every(r=>r.observedBps!=null)?' The total counts each observation once.':' Restart SimpleFlow to avoid double-counting shared interfaces.'}</div><div class="interface-grid">${d.interfaces.map(r=>`<section class="panel"><div class="panel-head"><div><h2>${escapeHtml(r.name)}</h2><p>IFINDEX ${r.id} · ${r.id===0?'Unspecified interface':'Observed in flow records'}</p></div>${icon('network')}</div><div class="interface-body"><div class="speed">${rate(observed(r)).split(' ')[0]} <span>${rate(observed(r)).split(' ')[1]}</span></div><div class="app-track"><div class="app-fill" style="width:${pct(observed(r),max)}%;background:var(--volume-bar)"></div></div><div class="interface-split"><span>Ingress<strong>${rate(r.ingress)}</strong></span><span>Egress<strong>${rate(r.egress)}</strong></span><span>Records<strong>${fmt(r.flows)}</strong></span></div></div></section>`).join('')||empty('Waiting for interface data','Your exporter’s input and output interface indexes will appear here.')}</div>`;
 }
 function infoRow(label,value){return `<div class="info-row"><span>${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></div>`;}
-function exporterView(){const e=state.data.exporter;return `${statusStrip()}<div class="detail-grid"><section class="panel"><div class="panel-head"><div><h2>Exporter identity</h2><p>One source. An intentionally simple setup.</p></div>${icon('server')}</div><div class="info-list">${infoRow('Display name',e.name)}${infoRow('Allowed source address',e.ip)}${infoRow('UDP listener',`${e.udpHost||'0.0.0.0'}:${e.port}`)}${infoRow('Export protocol',versionName(e.versions))}${infoRow('Last valid datagram',e.lastSeen?new Date(e.lastSeen*1000).toLocaleString():'None received')}${infoRow('Internal networks',(e.networks||[]).join(', ')||'Not configured')}${infoRow('Retention',`${e.retentionHours||24} hours / up to ${(e.maxRecords||250000).toLocaleString()} records; 30-day summaries`)}${infoRow('Sampling policy','Raw counters; no extrapolation')}${infoRow('Collection mode',state.demo?'Demonstration':'Local UDP')}</div></section><section class="panel"><div class="panel-head"><div><h2>Connect your exporter</h2><p>Run the collector on a host your router can reach.</p></div>${icon('link')}</div><div class="setup-body"><h3>1. Start the local collector</h3><pre class="setup-code">python3 collector.py \
-  --exporter 10.10.0.1 \
-  --name edge-router-01 \
-  --networks 10.10.0.0/16</pre><h3>2. Set the export destination</h3><p>Point your exporter to the collector host’s LAN IP on <strong>UDP 2055</strong>. Use NetFlow v5, NetFlow v9, or IPFIX and periodically refresh templates for v9/IPFIX.</p><h3>3. Open the local dashboard</h3><pre class="setup-code">http://127.0.0.1:8080</pre><button class="btn" data-action="copy-command">${icon('copy')}Copy collector command</button></div></section></div><div class="notice" style="margin-top:20px">${icon('shield')}${state.demo?'This hosted preview uses simulated data. Live UDP collection runs in the included local Python service.':'Only datagrams from the configured exporter IP are accepted. Configure the source IP at service startup.'}</div>`;}
+function collectorCommand(){
+ // Keep example values separate from the user's network configuration.
+ return 'python3 collector.py --exporter 10.10.0.1 --name edge-router-01 --networks 10.10.0.0/16 --udp-port '+state.data.exporter.port;
+}
+function collectorSetup(){
+ const port=state.data.exporter.port;
+ const dashboard=state.demo?'http://127.0.0.1:8080':location.origin;
+ return `<h3>Export destination</h3>
+  <p>Send NetFlow v5, v9, or IPFIX to the collector host’s LAN address on <strong>UDP ${escapeHtml(port)}</strong>. Enable periodic template refresh for v9 and IPFIX.</p>
+  <h3>${state.demo?'Default dashboard':'Current dashboard'}</h3><pre class="setup-code">${escapeHtml(dashboard)}</pre>
+  <h3>Example for a new collector</h3>
+  <p>Replace the example exporter address and internal network with your own. This command starts a local-only dashboard.</p>
+  <pre class="setup-code">${escapeHtml(collectorCommand())}</pre>
+  <button class="btn" data-action="copy-command">${icon('copy')}Copy example command</button>`;
+}
+function exporterView(){const e=state.data.exporter;return `${statusStrip()}<div class="detail-grid"><section class="panel"><div class="panel-head"><div><h2>Exporter identity</h2><p>One source. An intentionally simple setup.</p></div>${icon('server')}</div><div class="info-list">${infoRow('Display name',e.name)}${infoRow('Allowed source address',e.ip)}${infoRow('UDP listener',`${e.udpHost||'0.0.0.0'}:${e.port}`)}${infoRow('Export protocol',versionName(e.versions))}${infoRow('Last valid datagram',e.lastSeen?new Date(e.lastSeen*1000).toLocaleString():'None received')}${infoRow('Internal networks',(e.networks||[]).join(', ')||'Not configured')}${infoRow('Raw flow retention',`${e.retentionHours||24} hours or ${(e.maxRecords||250000).toLocaleString()} records`)}${infoRow('Summary retention',e.hourlyRetentionMonths?`5 min for ${e.fiveMinuteRetentionMonths} months · Hourly for ${e.hourlyRetentionMonths} months`:state.demo?'Simulated history':`${e.summaryRetentionDays||30} days`)}${infoRow('Sampling policy','Raw counters; no extrapolation')}${infoRow('Collection mode',state.demo?'Demonstration':'Local UDP')}</div></section><section class="panel"><div class="panel-head"><div><h2>Connect your exporter</h2><p>Run the collector on a host your router can reach.</p></div>${icon('link')}</div><div class="setup-body">${collectorSetup()}</div></section></div><div class="notice" style="margin-top:20px">${icon('shield')}${state.demo?'This hosted preview uses simulated data. Live UDP collection runs in the included local Python service.':'Only datagrams from the configured exporter IP are accepted. Configure the source IP at service startup.'}</div>`;}
 function diagnosticsView(){const e=state.data.exporter,s=e.stats;const stats=[['Accepted datagrams',s.datagrams||0,'Valid and malformed packets from allowed IP'],['Decoded flow directions',s.records||0,'Since collector process start'],['Malformed datagrams',s.malformed_datagrams||0,e.lastError||'Rejected by the protocol decoder'],['Sequence gap · packets',s.sequence_missing_packets||0,'NetFlow v9 · estimated missing exports'],['Sequence gap · records',s.sequence_missing_records||0,'NetFlow v5 / IPFIX · estimated missing records'],['Unknown template sets',s.unknown_template_sets||0,'Data sets skipped without a cached template']];return `${enrichmentNotice()}${state.demo?`<div class="notice warning">${icon('info')}These diagnostic counters are simulated. Connect the local collector to inspect your exporter.</div>`:''}<div class="status-grid">${stats.map(([label,value,sub])=>`<section class="diagnostic-stat"><span>${label}</span><strong class="mono">${fmt(value)}</strong><small>${escapeHtml(sub)}</small></section>`).join('')}</div><div class="detail-grid"><section class="panel"><div class="panel-head"><div><h2>Template cache</h2><p>Scoped by exporter transport session and observation domain.</p></div><span class="tag">30-minute expiry</span></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>PROTOCOL</th><th>DOMAIN</th><th>FIELDS</th><th>TYPE</th><th>AGE</th></tr></thead><tbody>${e.templates.map(t=>`<tr><td class="mono">${t.id}</td><td>${t.version===10?'IPFIX':'v'+t.version}</td><td class="mono">${t.domain}</td><td class="mono">${t.fields}${t.reverseFields?`<span class="host-label">${t.reverseFields} reverse</span>`:''}</td><td>${t.options?'Options':'Data'}</td><td class="mono">${t.age}s</td></tr>`).join('')}</tbody></table>${e.templates.length?'':empty('No cached templates','NetFlow v5 does not need templates. v9/IPFIX templates appear when received.')}</div></section><section class="panel"><div class="panel-head"><div><h2>Collection integrity</h2><p>Understand the limits of the telemetry.</p></div>${icon('shield')}</div><div class="info-list">${infoRow('Exported flow records',s.wire_flow_records??s.records??0)}${infoRow('Bidirectional export records',s.biflow_records||0)}${infoRow('Reverse directions decoded',s.reverse_directions||0)}${infoRow('Rejected exporter datagrams',s.rejected_exporter_datagrams||0)}${infoRow('Sequence resets / reordering',s.sequence_resets_or_reordering||0)}${infoRow('Restarts / uptime reordering',s.exporter_restarts_or_reordering||0)}${infoRow('Options records received',s.options_records||0)}${infoRow('Records without IP endpoints',s.non_flow_records||0)}${infoRow('Collector uptime',e.uptime?`${Math.floor(e.uptime/86400)}d ${Math.floor(e.uptime%86400/3600)}h ${Math.floor(e.uptime%3600/60)}m`:'—')}</div></section></div><div class="notice" style="margin-top:20px">${icon('info')}Sequence gaps are estimates; UDP reordering and exporter restarts can affect them. Options records are counted but sampling options are not applied. RFC 5103 reverse fields are decoded; other enterprise fields are skipped. Charts use collector receipt time, not packet arrival time.</div>`;}
 
-function navigate(view){state.view=view;state.mobile=false;resetInvestigation();updateRoute();render();window.scrollTo({top:0,behavior:'instant'});loadData();}
+function navigate(view){state.historyOffset=0;state.view=view;state.mobile=false;resetInvestigation();updateRoute();render();window.scrollTo({top:0,behavior:'instant'});loadData();}
 function showToast(message){clearTimeout(toastTimer);const el=document.getElementById('toast');el.textContent=message;el.classList.add('visible');toastTimer=setTimeout(()=>el.classList.remove('visible'),3000);}
 function openOverlay(html){
  const overlay=document.getElementById('overlay');
@@ -396,7 +452,7 @@ function closeOverlay(){
  focusedBeforeOverlay=null;
 }
 function inspectFlow(id){const records=state.conversation?.records??state.flowResult?.flows??state.data.flows;const r=records.find(r=>r.id===Number(id));if(!r)return;openOverlay(`<div class="drawer-backdrop" data-action="close"></div><section class="drawer" role="dialog" aria-modal="true" aria-labelledby="flow-title"><div class="drawer-head"><div><div class="eyebrow muted">FLOW RECORD / ${r.id}</div><h2 id="flow-title" style="margin-top:7px">Inside the conversation</h2></div><button class="icon-btn" data-action="close" aria-label="Close flow details">${icon('close')}</button></div><div class="drawer-body"><div class="flow-route"><div>${escapeHtml(r.src)}<small>PORT ${r.srcPort}</small></div>${icon('arrow')}<div>${escapeHtml(r.dst)}<small>PORT ${r.dstPort}</small></div></div>${endpointDetails('Source',r.src)}${endpointDetails('Destination',r.dst)}${r.biflowLeg?`<h3>Bidirectional conversation</h3>${infoRow('Direction in export',r.biflowLeg)}${infoRow('Paired record ID',r.flowRecordId)}${records.some(f=>f.id!==r.id&&f.flowRecordId===r.flowRecordId)?`<button class="btn paired-flow" data-record-details="${records.find(f=>f.id!==r.id&&f.flowRecordId===r.flowRecordId).id}">${icon('arrow')}Inspect opposite direction</button>`:''}`:''}<h3>Traffic & timing</h3>${infoRow('Transferred',`${bytes(r.bytes)} · ${r.bytes.toLocaleString()} bytes`)}${infoRow('Packets',r.packets.toLocaleString())}${infoRow('Mean packet size',r.packets?`${Math.round(r.bytes/r.packets)} bytes`:'—')}${infoRow(r.durationScope==='shared conversation'?'Shared conversation duration':'Exported flow duration',r.duration==null?'Not exported':`${r.duration.toFixed(3)} seconds`)}${infoRow('Received at collector',new Date(r.received*1000).toLocaleString())}${infoRow('Exporter timestamp',r.exportTime?new Date(r.exportTime*1000).toLocaleString():'Not exported')}<h3>Protocol & classification</h3>${infoRow('IP protocol',`${r.protocol} (${r.protocolNumber})`)}${infoRow('Inferred service',r.application)}${infoRow('TCP control bits',`${flagLabel(r.flags)} / 0x${r.flags.toString(16).padStart(2,'0')}`)}${infoRow('DSCP / ToS',`${r.dscp} / 0x${r.tos.toString(16).padStart(2,'0')}`)}${infoRow('Direction',r.direction)}<h3>Routing & export metadata</h3>${infoRow('Input → output ifIndex',`${r.input} → ${r.output}`)}${infoRow('Exporter source → destination AS',`AS${r.srcAs} → AS${r.dstAs}`)}${infoRow('Source / destination prefix',`${r.srcMask??'—'} / ${r.dstMask??'—'}`)}${infoRow('Next hop',r.nextHop)}${infoRow('Template ID',r.templateId??'Fixed record')}${infoRow('Observation domain / engine',r.domain)}${infoRow('Export version',r.version===10?'IPFIX':`NetFlow v${r.version}`)}${infoRow('Sampling interval',r.sampling==null?'Not decoded':`1:${r.sampling} (raw counters)`)}<div class="notice" style="margin-top:23px">${icon('info')}${state.demo?'This is a simulated flow record.':'Missing scalar fields display as zero. They may be absent from the exporter template.'}</div></div></section>`);}
-function showGuide(){openOverlay(`<div class="modal-backdrop" data-backdrop="close"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="guide-title"><div class="drawer-head"><h2 id="guide-title">A clearer view starts here.</h2><button class="icon-btn" data-action="close" aria-label="Close guide">${icon('close')}</button></div><div class="modal-body"><h3>Your network, one exporter at a time</h3><p>SimpleFlow receives UDP NetFlow v5, v9, and IPFIX exports from one allowed source address. The Python collector stores flow records locally in SQLite and serves this dashboard.</p><h3>Start collecting</h3><pre class="setup-code">python3 collector.py --exporter 10.10.0.1</pre><p>Replace the example IP with your router’s source IP, then configure that router to send flow exports to your collector host’s LAN address on <strong>UDP 2055</strong>. Open <strong>http://127.0.0.1:8080</strong> on the collector host.</p><h3>Read the details correctly</h3><p>Charts use receipt time and raw exported counters. Port-based service labels are estimates. Sampled traffic is not extrapolated. The flow explorer queries all retained records and exports all matches. Dashed comparison lines show the previous period. Retention is 24 hours or 250,000 records by default.</p><h3>Export format references</h3><p><a href="https://www.cisco.com/c/en/us/td/docs/net_mgmt/netflow_collection_engine/5-0-3/user/guide/format.html" target="_blank" rel="noopener">Cisco NetFlow formats</a> · <a href="https://www.rfc-editor.org/rfc/rfc7011.html" target="_blank" rel="noopener">IPFIX / RFC 7011</a></p></div><div class="modal-footer">${icon('info')}The hosted preview uses demo traffic. Live collection runs locally.</div></section></div>`);}
+function showGuide(){openOverlay(`<div class="modal-backdrop" data-backdrop="close"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="guide-title"><div class="drawer-head"><h2 id="guide-title">A clearer view starts here.</h2><button class="icon-btn" data-action="close" aria-label="Close guide">${icon('close')}</button></div><div class="modal-body"><h3>Your network, one exporter at a time</h3><p>SimpleFlow receives UDP NetFlow v5, v9, and IPFIX exports from one allowed source address. The Python collector stores flow records locally in SQLite and serves this dashboard.</p>${collectorSetup()}<h3>Read the details correctly</h3><p>Charts use receipt time and raw exported counters. Port-based service labels are estimates. Sampled traffic is not extrapolated. The flow explorer queries all retained records and exports all matches. Dashed comparison lines show the previous period. Raw flows expire after 24 hours or 250,000 records by default. Five-minute summaries last six months and hourly totals last one year.</p><h3>Export format references</h3><p><a href="https://www.cisco.com/c/en/us/td/docs/net_mgmt/netflow_collection_engine/5-0-3/user/guide/format.html" target="_blank" rel="noopener">Cisco NetFlow formats</a> · <a href="https://www.rfc-editor.org/rfc/rfc7011.html" target="_blank" rel="noopener">IPFIX / RFC 7011</a></p></div><div class="modal-footer">${icon('info')}${state.demo?'The hosted preview uses demo traffic.':'Dashboard totals use the collector’s receipt time.'}</div></section></div>`);}
 function downloadDemoCSV(){
  const records=state.view==='flows'?filteredFlows().filter(demoMatch):state.view==='endpoint'?state.data.flows.filter(r=>r.src===state.endpoint||r.dst===state.endpoint):state.data.flows;
  downloadFlowRows(records);
@@ -441,6 +497,7 @@ document.addEventListener('click',async event=>{
  if(target.dataset.page){state.page+=Number(target.dataset.page);await refreshInvestigation();return;}
  if(target.dataset.sort){state.order*=-1;state.sort=target.dataset.sort;resetInvestigation();await refreshInvestigation();return;}
  switch(target.dataset.action){
+  case 'retry':await loadData();break;
   case 'sankey-reset':state.sankeyFocus=null;render();break;
   case 'sankey-table':state.sankeyTable=!state.sankeyTable;render();break;
   case 'pause':state.paused=!state.paused;if(!state.paused)await loadData();render();showToast(state.paused?'Automatic refresh paused.':'Automatic refresh resumed.');break;
@@ -455,7 +512,7 @@ document.addEventListener('click',async event=>{
    render();
    break;
   case 'clear-filters':clearFilters();await refreshInvestigation();break;
-  case 'copy-command':try{await navigator.clipboard.writeText('python3 collector.py --exporter 10.10.0.1 --name edge-router-01 --networks 10.10.0.0/16');showToast('Collector command copied. Replace the exporter IP before running.');}catch{showToast('Clipboard unavailable. Select and copy the command above.');}break;
+  case 'copy-command':try{await navigator.clipboard.writeText(collectorCommand());showToast('Collector command copied. Replace the exporter IP before running.');}catch{showToast('Clipboard unavailable. Select and copy the command above.');}break;
  }
 });
 document.addEventListener('input',event=>{if(event.target.id==='flow-search'){state.search=event.target.value;resetInvestigation();clearTimeout(filterTimer);filterTimer=setTimeout(refreshInvestigation,350);}});
@@ -472,17 +529,16 @@ function showChartReading(event){
  updateChartReading(chart,event.clientX);
 }
 function updateChartReading(chart,clientX){
- if(!state.data.series.length){hideChartReading();return}
- const box=chart.getBoundingClientRect(),{width,left,right}=chartGeometry(box);
- const last=state.data.series.length-1,span=width-left-right;
- const i=Math.max(0,Math.min(last,Math.round((clientX-box.left-left)/span*last)));
+ const point=chartPoint(chart,clientX);
+ if(!point){hideChartReading();return}
+ const {index:i,x}=point;
  const tip=document.getElementById('chart-tip');
  if(tip.hidden||Number(tip.dataset.index)!==i){
   tip.innerHTML=chartTooltip(state.data.series[i]);
   tip.dataset.index=i;
   tip.hidden=false;
  }
- const cross=document.getElementById('chart-crosshair'),x=left+i/Math.max(1,last)*span;
+ const cross=document.getElementById('chart-crosshair');
  cross.setAttribute('x1',x);cross.setAttribute('x2',x);cross.setAttribute('visibility','visible');
 }
 function hideChartReading(){
@@ -504,7 +560,7 @@ window.addEventListener('hashchange',()=>{readRoute();resetInvestigation();loadD
  await loadData(true);
  timer = setInterval(() => {
   const editing = document.activeElement?.matches('input:not([type="checkbox"]), select');
-  if (pendingRequest!==null || state.paused || document.hidden || editing || document.querySelector('.drawer,.modal') || state.page !== 0) return;
+  if (pendingRequest!==null || brushStart || state.paused || document.hidden || editing || document.querySelector('.drawer,.modal') || state.page !== 0) return;
   if (state.view === 'flows') state.anchor = null;
   loadData(false,true);
  }, 5000);

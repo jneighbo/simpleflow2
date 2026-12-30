@@ -1,0 +1,19 @@
+[Unit]
+Description=SimpleFlow read-only Rust reports
+After=simpleflow-dashboard.service
+
+[Service]
+WorkingDirectory=%h/.local/share/simpleflow
+ExecStart=%h/.local/share/simpleflow/reports/simpleflow-reports
+EnvironmentFile=%h/.config/simpleflow-reports.env
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUWeight=10
+MemoryMax=512M
+TasksMax=64
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from collector import Collector, Decoder
@@ -217,6 +218,29 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(result['destinationOrigin'],row['name'])
         self.assertEqual(self.c.store.query(dict(asn=64500),intel)['total'],2)
 
+    def test_every_destination_group_round_trips_through_query_and_csv(self):
+        self.c.ingest(biflow(),PEER)
+        local,known,empty,uncached,single='10.0.0.7','203.0.113.42','203.0.113.43','203.0.113.44','203.0.113.45'
+        base=Decoder().decode(v5(),PEER)[0]
+        with patch.object(self.c.decoder,'decode',return_value=[dict(base,dst=ip) for ip in (empty,uncached,single)]):
+            self.c.ingest(v5(),PEER)
+        intel={local:dict(hostname='device.example'),empty:dict(asns=[]),
+               known:dict(asns=[dict(asn=64501),dict(asn=64500)]),single:dict(asns=[dict(asn=64500)])}
+        expected={'Unknown / local':{local,empty,uncached},'AS64500 / AS64501':{known},'AS64500':{single}}
+        store=self.c.store
+        rows=store.asn_ranking({},intel)
+        self.assertEqual({r['name'] for r in rows},set(expected))
+        for row in rows:
+            with self.subTest(label=row['name']):
+                params={'destinationOrigin':row['name']}
+                result=store.query(params,intel)
+                self.assertEqual((result['total'],result['bytes']),(row['flows'],row['bytes']))
+                self.assertEqual({r['dst'] for r in result['flows']},expected[row['name']])
+                exported=list(csv.DictReader(io.StringIO(b''.join(store.csv(params,intel)).decode())))
+                self.assertEqual([int(r['id']) for r in exported],[r['id'] for r in result['flows']])
+        # With enrichment disabled there are no cached addresses to match against.
+        self.assertEqual(store.query({'destinationOrigin':'Unknown / local'}, {})['total'],5)
+
     def test_counter_sums_cannot_discard_a_batch_or_break_reports(self):
         large=(1<<63)-1
         self.c.ingest_batch([(biflow(sequence=i,reverse_bytes=large,reverse_packets=large),PEER)
@@ -299,6 +323,38 @@ class InvestigationTests(unittest.TestCase):
         pair=self.c.store.conversation(e['flows'][0]['id'])
         self.assertTrue(pair['paired']);self.assertEqual(len(pair['records']),2)
         self.assertIsNone(self.c.store.conversation(99999))
+
+    def test_endpoint_totals_chart_and_peers_share_one_read_transaction(self):
+        end=time.time()
+        params={'start':end-900,'end':end}
+        self.c.ingest_batch([(v5(),PEER,end-30)])
+        store=self.c.store
+        connect=store.connect
+        reads=0
+
+        def commit_during_read(sql):
+            nonlocal reads
+            if sql.lstrip().upper().startswith('SELECT'):
+                reads+=1
+                if reads==2:
+                    # Commit through the collector's separate WAL writer after the first read.
+                    self.c.ingest_batch([(v5(sequence=1),PEER,end-10)])
+
+        @contextmanager
+        def interleaved_reader():
+            with connect() as db:
+                db.set_trace_callback(commit_during_read)
+                yield db
+
+        with patch.object(store,'connect',interleaved_reader):
+            first=store.endpoint('10.0.0.7',params)
+        second=store.endpoint('10.0.0.7',params)
+        for result,count in ((first,1),(second,2)):
+            self.assertEqual(result['totals']['flows'],count)
+            self.assertEqual(result['totals']['bytes'],count*20000)
+            self.assertEqual(result['endpoint']['sent'],count*20000)
+            self.assertEqual(sum(b['flows'] for b in result['series']),count)
+            self.assertEqual(result['peers'],[dict(name='203.0.113.42',flows=count,bytes=count*20000)])
 
     def test_rollups_survive_raw_expiration_and_restart(self):
         self.seed(3)

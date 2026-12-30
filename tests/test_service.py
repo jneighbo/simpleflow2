@@ -86,6 +86,9 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(snapshot['interfaces'][0]['flows'], 2)
             for counter in ('ingress', 'egress', 'observedBps'):
                 self.assertAlmostEqual(snapshot['interfaces'][0][counter], snapshot['totals']['bps'])
+            window=f"start={snapshot['start']}&end={snapshot['end']}"
+            interfaces=json.loads(self.get('interfaces?'+window))
+            self.assertEqual(interfaces['interfaces'],snapshot['interfaces'])
             paths = json.loads(self.get('sankey?direction=Ingress'))['paths']
             self.assertEqual(sum(p['bytes'] for p in paths), 9000)
             rows = list(csv.DictReader(io.StringIO(self.get('flows.csv?direction=Egress').decode())))

@@ -26,12 +26,18 @@ JSON keys use underscores. CLI flags use hyphens and override the file. Unknown 
 | `max_records` | `250000` | Raw record cap, 1,000–10,000,000 |
 | `silence_seconds` | `120` | Valid-export inactivity alert threshold |
 | `queue_size` | `4096` | Bounded UDP datagram queue, 64–65,536 |
-| `db` | `.data/flows.sqlite3` in the checkout | Raw records and 30-day summaries |
+| `db` | `.data/flows.sqlite3` in the checkout | Raw records and summary counters |
 | `alert_log` | `.data/alerts.jsonl` in the checkout | Rotating local alert event log |
 | `no_rdns`, `no_asn` | `false` | Disable DNS or RIPEstat enrichment |
 | `demo` | `false` | Serve simulated dashboard data over HTTP only. No UDP collection, database access, or lookups. |
 
-The pfSense example uses seven days and one million raw records. The row cap still applies; configuring seven days does not guarantee seven days of raw data at high flow rates. Five-minute summary counters are kept for 30 days independently and displayed as hourly history. Missing summary buckets mean no recorded observation, not verified zero traffic.
+The pfSense example uses seven days and one million raw records. The row cap can shorten that window at high flow rates.
+
+### Summary retention
+
+SimpleFlow keeps five-minute summaries for six calendar months and hourly summaries for twelve calendar months. Both windows use UTC receipt buckets. The collector writes both resolutions together, grouped by direction and protocol, so the raw record cap and the expiry of five-minute counters leave hourly totals intact. These summaries contain byte, packet and flow counts without individual endpoint addresses.
+
+The collector expires old summary buckets at startup and during ingestion cleanup. Each bucket expires when its start reaches the age limit. If the earlier month is shorter, the cutoff stops at the end of that month until the next month begins. Upgrades seed the hourly table once from retained five-minute counters before pruning. Gaps remain where no observations survived.
 
 Reverse DNS uses your OS resolver. ASN lookup sends public endpoint IPs to RIPEstat; private and special IPs stay local. Use `no_asn: true` to disable it. Name/ASN searches use current cached enrichment, not historical ownership. Endpoints without a cached lookup do not match an origin-AS filter yet.
 
@@ -70,13 +76,16 @@ Diagnostics separates lifetime counters from five-minute increases, storage fail
 - `/api/constellations?minutes=60` powers Map. It ranks the six busiest origin groups and lists up to six remote endpoints per group, with 60 equal time intervals. Group totals include the remaining endpoints. Add `includePeers=1` to request the displayed IPs and available cached reverse DNS names. Map and Sankey accept `includeContext=1` to include collector status in the same response.
 
 - `/api/snapshot?minutes=60&compare=1` returns SQL aggregates, the latest 50 preview records, current health, and an optional previous-period comparison. The `topDevices` list ranks up to five local IPs by combined `bytes` across the selected retained window. Each entry includes `ip`, `downloadBytes` (ingress to the device), and `uploadBytes` (egress from the device).
+- `/api/interfaces?minutes=60` returns the window and per-interface rates. An observation with the same input and output index counts toward both direction rates and only once toward `observedBps` and `flows`. The dashboard requests these totals only on Interfaces. Existing snapshot and endpoint clients still receive them by default and can pass `includeInterfaces=0` to skip this calculation.
 - `/api/sankey?minutes=60&direction=all` returns `paths` with a local `device`, inferred `service`, remote `network`, and `bytes`, plus `deviceNames` and `networkNames`. Use `start` and `end` for a specific time window. Direction accepts `Ingress` (download), `Egress` (upload), or `all` (both). Only internet traffic counts. Each origin set forms one network even when it contains multiple AS numbers. Without cached origins, the remote IP identifies the network. Each column keeps the five largest groups by bytes and uses `null` for the remainder, giving at most 216 paths.
 - `/api/flows?minutes=60&limit=50&offset=0` pages through matching retained records. Combine `q`, `cidr`, `asn`, `port`, `flags` (comma-separated bits, all required), `protocol`, `direction`, `application`, `endpoint`, and `destinationOrigin`. Set `sort=received|bytes|packets` and `order=asc|desc`.
-- `endpoint` matches an exact IP on either side. `asn` matches either endpoint's cached origins. `destinationOrigin` takes the exact destination group from `destinationAsns[].name`, such as `AS64500 / AS64501`. The response echoes the selected group. Restart the collector after upgrading so the new filter is available to the dashboard.
+- `endpoint` matches an exact IP on either side. `asn` matches either endpoint's cached origins. `destinationOrigin` takes the exact destination group from `destinationAsns[].name`, such as `AS64500 / AS64501` or `Unknown / local`. The latter includes destinations with no cached origin. To inspect this group on Overview, clear **Ignore unknown/local** and select its row. The response echoes the selected group. Restart the collector after upgrading so the new filter is available to the dashboard.
 - `/api/flows.csv` streams all matching retained records with the same filters. It includes cached DNS and BGP lookup statuses and escapes spreadsheet formula prefixes. This endpoint preserves raw integer counters. Aggregate byte and packet totals use floating-point sums and can round above 2⁵³.
 - `/api/endpoints`, `/api/endpoint?ip=10.0.0.7`: sent/received totals, peers, services, and observed times within the selected raw window.
 - `/api/conversation?id=42`: both stored directions of one exported bidirectional record, independent of the current explorer page. Periodic exports are not stitched into a session.
-- `/api/history?days=30`: hourly summary counters and an `observed` flag for each bucket.
+- `/api/history?days=30` returns hourly counters by default. Request up to 366 days to cover a leap year. The server clips the result at the one-year boundary. The History page displays up to 30 days per request and exports the displayed range.
+- History and Interfaces accept `includeContext=1` to return the current collector status and server time with the page data. Each page loads independently of Overview. Paging through history preserves the raw-flow time range for other views.
+- `/api/history?resolution=5m&days=30&offsetDays=30` returns the preceding 30 days of five-minute summaries. Request up to 30 days per call at this resolution, going back six months. Both resolutions accept `offsetDays` in whole 24-hour steps. The response gives inclusive `start`, exclusive `end`, and `hasEarlier` for paging. An offset outside retention is invalid. The newest interval can be incomplete. A bucket with `observed=false` has no recorded summary, so its placeholder zeros are not measured traffic.
 
 Time windows accept `minutes` (1–43,200), or Unix-second `start` and `end`. Each window includes its start and excludes its end. The preceding comparison ends exactly at the current start. Reuse the `start`, `end`, and `maxId` from a flow response to keep pages and exports stable as new traffic arrives. Retention and changes in cached origin data can still affect results.
 

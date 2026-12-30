@@ -142,7 +142,19 @@ def make_handler(collector,root,demo=False):
                     if result is None:return self.json({'error':'Flow record is no longer retained'},404)
                     result['enrichment']=collector.enricher.snapshot([ip for r in result['records'] for ip in (r['src'],r['dst'])]) if collector.enricher else {}
                     return self.json(result)
-                if parsed.path=='/api/history':return self.json(collector.store.history(params.get('days',30)))
+                if parsed.path in ('/api/history','/api/interfaces'):
+                    if parsed.path=='/api/history':
+                        result=collector.store.history(params.get('days',30),
+                            params.get('resolution','hour'),params.get('offsetDays',0))
+                        fields=('status','port')
+                    else:
+                        result=collector.store.interfaces(params)
+                        fields=('status','port','name','ip','versions')
+                    if params.get('includeContext')=='1':
+                        health=collector.health()
+                        # History's end is a bucket boundary, possibly months ago.
+                        result['context']=dict(now=time.time()*1000,exporter={k:health[k] for k in fields})
+                    return self.json(result)
                 return self.json({'error':'Unknown API endpoint'},404)
             except (ValueError,KeyError) as exc:self.json({'error':str(exc)},400)
             except (BrokenPipeError,ConnectionResetError):pass

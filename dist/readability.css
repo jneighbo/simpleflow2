@@ -54,7 +54,7 @@
  .device-panel .panel-head h2{line-height:1.25;text-wrap:balance}
  .device-panel .panel-head p{display:none}
 }
-.traffic-chart{height:max(219px,13.6875rem)}
+.traffic-chart{height:max(219px,13.6875rem);touch-action:pan-y pinch-zoom}
 /* Use the legend's space above the plot at every pointer position. */
 .chart-readout{container:readout / inline-size;display:grid;grid-template-columns:minmax(0,1fr);margin:0 15px;pointer-events:none}
 .chart-reading{

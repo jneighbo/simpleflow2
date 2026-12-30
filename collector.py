@@ -16,7 +16,8 @@ import threading
 import time
 import uuid
 from collections import Counter, OrderedDict, deque
-from storage import FlowStore, initialize, metadata, reserve_flow_ids
+from storage import (DETAIL_MONTHS, HISTORY_MONTHS, FlowStore, history_floor, initialize,
+                     metadata, prune_summaries, reserve_flow_ids, write_summaries)
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -417,19 +418,15 @@ class Collector:
                 for r in records:
                     key=(int(r['received']//300)*300,r['direction'],r['protocol'])
                     b=buckets.setdefault(key,[0,0,0]);b[0]+=r['bytes'];b[1]+=r['packets'];b[2]+=1
-                # SQLite promotes a large running total to REAL automatically,
-                # but the Python driver cannot bind an already-overflowed int.
-                def rollup_counter(n):
-                    return n if n < (1 << 63) else float(n)
-                self.db.executemany("INSERT INTO rollups VALUES (?,?,?,?,?,?) ON CONFLICT(bucket,direction,protocol) DO UPDATE SET bytes=bytes+excluded.bytes,packets=packets+excluded.packets,flows=flows+excluded.flows",
-                    [(*key,rollup_counter(volume),rollup_counter(packets),flows)
-                     for key,(volume,packets,flows) in buckets.items()])
-                if now-self.last_cleanup>60:
+                write_summaries(self.db, buckets)
+                cleanup = now-self.last_cleanup>60
+                if cleanup:
                     self.db.execute("DELETE FROM flows WHERE received < ?",(now-self.retention*3600,))
                     self.db.execute("DELETE FROM flows WHERE id < (SELECT id FROM flows ORDER BY id DESC LIMIT 1 OFFSET ?)",(self.max_records-1,))
-                    self.db.execute("DELETE FROM rollups WHERE bucket < ?",(now-30*86400,))
-                    self.last_cleanup=now
+                    prune_summaries(self.db, now)
                 self.db.commit()
+                if cleanup:
+                    self.last_cleanup=now
             with self.lock:
                 self.stats['records']+=len(records)
                 biflows={r['flowRecordId'] for r in records if r.get('biflowLeg')}
@@ -478,7 +475,9 @@ class Collector:
             return dict(name=self.name,ip=self.exporter,udpHost=self.udp_host,port=self.port,lastSeen=self.last_seen,versions=sorted(self.versions),
                 status='degraded' if alerts else 'healthy' if self.last_seen else 'idle',uptime=now-self.started,stats=stats,recent=dict(recent),recentSeconds=300,
                 templates=templates,lastError=self.last_error,storageError=self.storage_error,retentionHours=self.retention,maxRecords=self.max_records,
-                networks=[str(n) for n in self.networks],sequenceMode=self.decoder.sequence_mode,alerts=alerts,summaryRetentionDays=30)
+                networks=[str(n) for n in self.networks],sequenceMode=self.decoder.sequence_mode,alerts=alerts,
+                fiveMinuteRetentionMonths=DETAIL_MONTHS, hourlyRetentionMonths=HISTORY_MONTHS,
+                summaryRetentionDays=(int(now//3600+1)*3600-history_floor(now,HISTORY_MONTHS,3600))//86400)
 
     def diagram_context(self, result):
         """Supply the sidebar and Transit hint for the diagram's exact receipt window."""

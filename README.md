@@ -2,13 +2,33 @@
 
 SimpleFlow turns NetFlow and IPFIX exports from one router into a local traffic dashboard. See which devices use the most bandwidth, follow traffic to internet networks, and inspect both directions of a conversation.
 
+**SimpleFlow 2.1** introduces a Rust rewrite of the reporting code behind Overview, Sankey, and Map to speed up these views on ARM machines. The Python collector continues to save traffic in SQLite. Enable the [optional Rust service](reports/README.md) to run these reports against the same database in read-only mode. The dashboard falls back to Python if the service is unavailable.
+
 Run it with Python 3.10+ and a browser. No pip or npm packages are required.
 
-[Start collecting](#start-collecting) · [Try the demo](#explore-the-demo) · [See Map](#screenshots) · [Operating guide](docs/operations.md)
+[Start collecting](#start-collecting) · [Try the demo](#explore-the-demo) · [See Overview](#screenshots) · [Architecture](#architecture) · [Operating guide](docs/operations.md)
 
 ## Screenshots
 
 These screenshots use the built-in demo. Select an image to open it at full resolution.
+
+### Overview · Midnight
+
+Compare upload and download volume by device alongside the bandwidth chart. Select a destination network to see the flows behind its ranking.
+
+[![Midnight Overview showing bandwidth over time, device usage, top talkers, and destination networks](docs/screenshots/overview.png)](docs/screenshots/overview.png)
+
+### Traffic Sankey · Midnight
+
+Follow a device through the services it uses to the networks it contacts. The color key identifies each service. Wider bands carry more bytes. Select a label to isolate its paths, or switch between downloads and uploads.
+
+![Midnight Sankey linking local devices to services and internet networks by traffic volume](docs/screenshots/sankey.png)
+
+### Conversation · Ocean
+
+Compare bytes, packets, and TCP flags in each direction of a single IPFIX export.
+
+![Ocean conversation view showing forward and reverse traffic side by side](docs/screenshots/conversation.png)
 
 ### Map · Midnight
 
@@ -18,43 +38,38 @@ Each star represents a remote endpoint. Dotted outlines group stars by network, 
 
 The demo simulates round-trip times to show how distance works. Live exports lack latency measurements, so Map places live endpoints in the **Unknown Region** and shows their measured traffic.
 
-### Traffic Sankey · Midnight
-
-Follow a device through the services it uses to the networks it contacts. The color key identifies each service. Wider bands carry more bytes. Select a label to isolate its paths, or switch between downloads and uploads.
-
-![Midnight Sankey linking local devices to services and internet networks by traffic volume](docs/screenshots/sankey.png)
-
-### Overview · Midnight
-
-Compare upload and download volume by device alongside the bandwidth chart. Select a destination network to see the flows behind its ranking.
-
-![Midnight overview showing bandwidth over time, device usage, top talkers, and destination networks](docs/screenshots/overview.png)
-
-### Conversation · Ocean
-
-Compare bytes, packets, and TCP flags in each direction of a single IPFIX export.
-
-![Ocean conversation view showing forward and reverse traffic side by side](docs/screenshots/conversation.png)
-
 ### Diagnostics · Dark
 
 Check exporter activity, template status, sequence gaps, and storage errors.
 
 ![Dark green diagnostics dashboard with export counters, template cache, and collector health](docs/screenshots/diagnostics.png)
 
-## What is new in 2.0
+## What changed since 2.0
 
-- Interactive Map with network groups, endpoint details, and traffic replay.
+- Overview with a fixed chart readout, interval selection, previous-period comparisons, and destination network rankings.
+- History with higher-contrast colors across all four themes and 30-day paging through a year of hourly totals.
+- Independent History and Interfaces requests that skip the Overview query.
+
+## More features
+
 - Sankey diagram with a service color key, direction filters, and CSV export for selected paths.
 - Ocean and Midnight themes, a collapsible sidebar, and locally bundled icons.
 - Explicit softflowd IPFIX sequence compatibility and recent diagnostic counters.
-- Server-side flow search, pagination, and complete filtered CSV exports.
+- Server-side flow search, pagination, saved views, and complete filtered CSV exports.
 - Endpoint profiles and paired bidirectional conversation pages.
-- Consistent Overview snapshots during ingestion, queued batch writes, and a 30-day hourly calendar.
-- Chart interval selection, previous-period comparisons, ASN rankings, and saved views.
+- Consistent Overview snapshots during ingestion, queued batch writes, and a year of hourly history.
+- Interactive Map with network groups, endpoint details, and traffic replay.
 - JSON configuration, macOS/Linux user service setup, health checks, and local alert events.
 
 See [the operating guide](docs/operations.md) for pfSense setup, configuration, upgrades, services, and API details.
+
+## Architecture
+
+[![SimpleFlow 2.1 data flow from router and operator inputs through the Python collector, SQLite storage and report services to dashboard users and monitoring tools](docs/architecture.svg)](docs/architecture.svg)
+
+The collector checks the exporter address before queuing datagrams. It decodes a batch and writes directional records and both summary resolutions in one transaction. Each summary groups bytes, packets, and flow counts by receipt time, direction, and protocol.
+
+The browser can request Overview, Sankey, and Map directly from Rust. Rust reads the traffic and name databases and requests collector status from Python. Python serves the other pages and handles fallback requests. The optional name lookups use the system DNS resolver and send public endpoint addresses to RIPEstat for network identification. See the [operating guide](docs/operations.md) for privacy settings and API details.
 
 ## Start collecting
 
@@ -104,7 +119,7 @@ The [sidebar SVG](dist/sidebar-icons.svg) bundles navigation icons from Iconoir,
 - **Map** groups remote endpoints by cached origin ASN. The six busiest network groups each show up to six endpoint stars. Network totals include all their endpoints. Hover over a star or select it to see its remote IP address and any available reverse DNS name. Isolate a group or replay 60 equal intervals by receipt time. Rates are averages over the selected range or interval. With no round-trip measurements in these exports, the entire live map is the Unknown Region. Positions are schematic and SimpleFlow sends no probes. The [standalone simulation](dist/constellation/index.html) uses illustrative latency readings and traffic.
 - **Flow explorer** searches retained flows and exports all matching pages. Select a destination AS group on Overview to filter by that exact destination group. Use **Clear selection** to remove this restriction while keeping the other filters.
 - **Endpoints and conversations** show traffic history, peers, services, and individual export records. **View all endpoint flows** matches the exact IP in either direction. **Export conversation** saves only the retained directions of that export.
-- **History** shows 30 days of hourly traffic in local time. Select a cell or use the arrow keys to inspect the byte count. Striped cells have no recorded summary. The CSV includes an `observed` flag so you can distinguish missing summaries from recorded zeros.
+- **History** shows hourly traffic in local time, 30 days at a time. When older observations exist, use **Older**, **Newer**, or **Latest** to browse up to one year. Select a cell or use the arrow keys to inspect the byte count. Striped cells have no recorded summary. The CSV covers the displayed interval and includes an `observed` flag to distinguish missing summaries from recorded zeros.
 - **Interfaces** shows average ingress and egress rates by exported ifIndex. When softflowd reports the same input and output interface, both rates include that observation. The interface total and record count include it once. Demo interface names are illustrative.
 - **Exporter:** single-source identity, accepted formats, freshness, internal networks, retention, and startup guidance.
 - **Diagnostics:** valid-source datagram count, decoded records, malformed datagrams, estimated sequence gaps, rejected sources, options record count, cache contents, and restart/reordering counters. Counters reset on service restart; stored flows persist.
@@ -131,7 +146,8 @@ Format references: [Cisco NetFlow datagram formats](https://www.cisco.com/c/en/u
 - Flow counts represent normalized **directions**, not unique concurrent sessions. An RFC 5103 bidirectional record produces two rows linked by a conversation ID; both directions contribute their own counters to totals. The overview also shows the original exported-record count. Sequence tracking counts original wire records. Zero-counter reverse directions remain visible. A long flow may be exported multiple times; there is no deduplication. Data collected before reverse-field support cannot recover its missing reverse counters.
 - Missing scalar fields currently display as zero; missing flow duration, sampling, or prefixes display as unavailable. Next hop displays unavailable when absent.
 - Sequence gaps estimate missing **packets for v9** and missing **records for v5/IPFIX**. UDP reordering/restarts can affect the estimate. An IPFIX unknown-template set clears the expected sequence count until a decodable message arrives.
-- SQLite retains the most recent **250,000 records or 24 hours**, whichever is reached first. Retention cleanup runs on ingestion, at most once a minute. The row cap can be exceeded between cleanups. Use `--retention-hours` for 1–720 hours and `--max-records` to change the cap. Five-minute summaries are retained for 30 days independently. Data lives in `.data/flows.sqlite3` and is excluded from source publication.
+- SQLite retains the most recent **250,000 raw records or 24 hours**, whichever is reached first. Raw cleanup runs on ingestion, at most once a minute. The row cap can be exceeded between cleanups. Use `--retention-hours` for 1–720 hours and `--max-records` to change the cap.
+- SimpleFlow keeps **five-minute summaries for six months** and **hourly totals for one year**. Both windows start at receipt. Only hourly totals remain for months seven through twelve. Upgrades build hourly history from available summaries. Expired data cannot be reconstructed. See [History API](docs/operations.md#investigation-api) for full-resolution access. Data lives in `.data/flows.sqlite3` and is excluded from source publication.
 - Dashboard aggregation covers retained records within the chosen window. The explorer queries all matching retained records with server-side pagination. CSV streams all matching records. The overview previews the newest 50 records. The demo contains 2,400 synthetic records.
 - This is a lightweight collector, not a distributed/high-throughput flow warehouse. A bounded queue separates UDP receipt from batched decode/storage; API readers use independent WAL connections. Synthetic timings are documented in the operating guide; sustained UDP throughput is not guaranteed. Queue drops are counted, while kernel UDP drops are not measured. Local health alerts are supported. GeoIP, SNMP polling, and packet capture are not collected.
 

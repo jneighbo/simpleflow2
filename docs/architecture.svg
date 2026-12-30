@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1070" width="1200" height="1070" role="img" aria-labelledby="title desc">
+<title id="title">SimpleFlow 2.1 logical architecture</title>
+<desc id="desc">A Python collector receives router exports and writes flows and summaries to SQLite. Python and the optional Rust service read traffic and cached names for the browser. Operators receive health data and local alerts.</desc>
+<rect width="1200" height="1070" rx="22" fill="#101525"/>
+<g font-family="Arial, sans-serif" fill="#f4f6ff">
+<text x="36" y="53" fill="#ffffff" font-size="36" font-weight="700">SimpleFlow 2.1</text>
+<text x="330" y="51" fill="#c9d5ed" font-size="24" font-weight="400">How router traffic reaches the dashboard</text>
+<rect x="36" y="92" width="315" height="112" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="56" y="125" fill="#80bcff" font-size="22" font-weight="700">Router</text>
+<text x="56" y="155" fill="#c9d5ed" font-size="18" font-weight="400">NetFlow or IPFIX over UDP</text>
+<text x="56" y="181" fill="#c9d5ed" font-size="18" font-weight="400">One allowed exporter</text>
+<rect x="390" y="92" width="420" height="112" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="410" y="125" fill="#61e3c9" font-size="22" font-weight="700">Python collector</text>
+<text x="410" y="155" fill="#c9d5ed" font-size="18" font-weight="400">Bounded queue → batch decoder</text>
+<text x="410" y="181" fill="#c9d5ed" font-size="18" font-weight="400">Templates, sequence state, counters</text>
+<rect x="849" y="92" width="315" height="112" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="869" y="125" fill="#80bcff" font-size="22" font-weight="700">Operator</text>
+<text x="869" y="155" fill="#c9d5ed" font-size="18" font-weight="400">JSON config and CLI flags</text>
+<text x="869" y="181" fill="#c9d5ed" font-size="18" font-weight="400">Exporter, local ranges, limits</text>
+<path d="M351 148 L389 148" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(389 148) rotate(0)" d="M0 0L-10 -5V5Z"/>
+<path d="M849 148 L811 148" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(811 148) rotate(180)" d="M0 0L-10 -5V5Z"/>
+<path d="M600 204 L600 265" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(600 265) rotate(90)" d="M0 0L-10 -5V5Z"/>
+<text x="617" y="240" fill="#61e3c9" font-size="16" font-weight="400">Batch writes</text>
+<rect x="36" y="266" width="774" height="164" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="56" y="299" fill="#61e3c9" font-size="22" font-weight="700">Traffic database   /   flows.sqlite3</text>
+<text x="56" y="329" fill="#c9d5ed" font-size="18" font-weight="400">flows     •     One row per direction, linked by flow_key</text>
+<text x="56" y="355" fill="#c9d5ed" font-size="18" font-weight="400">rollups     •     Five-minute counters for six months</text>
+<text x="56" y="381" fill="#c9d5ed" font-size="18" font-weight="400">hourly_rollups     •     Hourly counters for one year</text>
+<text x="56" y="407" fill="#c9d5ed" font-size="18" font-weight="400">storage_meta     •     Persistent bookkeeping for flow IDs</text>
+<rect x="849" y="266" width="315" height="164" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="869" y="299" fill="#ffc478" font-size="22" font-weight="700">Health monitor</text>
+<text x="869" y="329" fill="#c9d5ed" font-size="18" font-weight="400">Checks collector counters</text>
+<text x="869" y="355" fill="#c9d5ed" font-size="18" font-weight="400">and exporter activity</text>
+<text x="869" y="381" fill="#c9d5ed" font-size="18" font-weight="400">every five seconds.</text>
+<text x="869" y="407" fill="#c9d5ed" font-size="18" font-weight="400">Writes alert transitions.</text>
+<path d="M760 204 V232 H1006 V255" fill="none" stroke="#92a5c6" stroke-width="2"/>
+<path d="M1006 255 L1006 265" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(1006 265) rotate(90)" d="M0 0L-10 -5V5Z"/>
+<rect x="36" y="474" width="774" height="112" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="56" y="507" fill="#61e3c9" font-size="22" font-weight="700">Name cache   /   enrichment.sqlite3</text>
+<text x="56" y="537" fill="#c9d5ed" font-size="18" font-weight="400">Python workers cache hostnames, network origins and AS holders.</text>
+<text x="56" y="563" fill="#c9d5ed" font-size="18" font-weight="400">Each entry has a lookup type, key, value, update time and expiry.</text>
+<rect x="849" y="474" width="315" height="112" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="869" y="507" fill="#80bcff" font-size="22" font-weight="700">Optional lookups</text>
+<text x="869" y="537" fill="#c9d5ed" font-size="18" font-weight="400">System DNS resolver</text>
+<text x="869" y="563" fill="#c9d5ed" font-size="18" font-weight="400">RIPEstat for public addresses</text>
+<path d="M849 530 L811 530" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(811 530) rotate(180)" d="M0 0L-10 -5V5Z"/>
+<text x="37" y="628" fill="#a8b9da" font-size="16" font-weight="700">REPORTS</text>
+<text x="149" y="628" fill="#c9d5ed" font-size="18" font-weight="400">Both services read traffic and cached names. Only Python writes to storage.</text>
+<rect x="36" y="658" width="428" height="138" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="56" y="691" fill="#61e3c9" font-size="22" font-weight="700">Python HTTP service</text>
+<text x="56" y="721" fill="#c9d5ed" font-size="18" font-weight="400">Serves the dashboard and all APIs.</text>
+<text x="56" y="747" fill="#c9d5ed" font-size="18" font-weight="400">Handles History, Interfaces, CSV and</text>
+<text x="56" y="773" fill="#c9d5ed" font-size="18" font-weight="400">fallback requests for Rust reports.</text>
+<rect x="502" y="658" width="308" height="138" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="522" y="691" fill="#b9a4ff" font-size="22" font-weight="700">Optional Rust service</text>
+<text x="522" y="721" fill="#c9d5ed" font-size="18" font-weight="400">Overview, Sankey and Map</text>
+<text x="522" y="747" fill="#c9d5ed" font-size="18" font-weight="400">Read-only SQLite queries</text>
+<text x="522" y="773" fill="#c9d5ed" font-size="18" font-weight="400">Returns JSON to the browser</text>
+<rect x="849" y="658" width="315" height="138" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="869" y="691" fill="#ffc478" font-size="22" font-weight="700">Operations outputs</text>
+<text x="869" y="721" fill="#c9d5ed" font-size="18" font-weight="400">Health API and diagnostics</text>
+<text x="869" y="747" fill="#c9d5ed" font-size="18" font-weight="400">Local alerts.jsonl log</text>
+<text x="869" y="773" fill="#c9d5ed" font-size="18" font-weight="400">Alert opened or resolved</text>
+<path d="M235 796 L235 856" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(235 856) rotate(90)" d="M0 0L-10 -5V5Z"/>
+<path d="M652 796 L652 856" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(652 856) rotate(90)" d="M0 0L-10 -5V5Z"/>
+<path d="M1006 796 L1006 856" stroke="#92a5c6" stroke-width="2"/>
+<path fill="#92a5c6" transform="translate(1006 856) rotate(90)" d="M0 0L-10 -5V5Z"/>
+<rect x="36" y="857" width="774" height="138" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="56" y="890" fill="#80bcff" font-size="22" font-weight="700">Dashboard users   /   web browser</text>
+<text x="56" y="920" fill="#c9d5ed" font-size="18" font-weight="400">Explore charts, inspect conversations and download CSV files.</text>
+<text x="56" y="946" fill="#c9d5ed" font-size="18" font-weight="400">The browser can request Overview, Sankey and Map directly from Rust.</text>
+<text x="56" y="972" fill="#c9d5ed" font-size="18" font-weight="400">If a request fails, the browser retries through Python.</text>
+<rect x="849" y="857" width="315" height="138" rx="12" fill="#1b243b" stroke="#394663"/>
+<text x="869" y="890" fill="#80bcff" font-size="22" font-weight="700">Operator or monitor</text>
+<text x="869" y="920" fill="#c9d5ed" font-size="18" font-weight="400">Check ingestion, templates,</text>
+<text x="869" y="946" fill="#c9d5ed" font-size="18" font-weight="400">queue drops and storage</text>
+<text x="869" y="972" fill="#c9d5ed" font-size="18" font-weight="400">errors via /api/health.</text>
+<text x="36" y="1037" fill="#ffc478" font-size="18" font-weight="400">Raw flow defaults     •     24 hours or 250,000 records, whichever limit comes first.</text>
+</g></svg>
