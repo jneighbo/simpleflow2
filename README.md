@@ -12,25 +12,25 @@ Run it with Python 3.10+ and a browser. No pip or npm packages are required.
 
 These screenshots use the built-in demo. Select an image to open it at full resolution.
 
-### Overview · Midnight
+### Overview in the Midnight theme
 
 Compare upload and download volume by device alongside the bandwidth chart. Select a destination network to see the flows behind its ranking.
 
 [![Midnight Overview showing bandwidth over time, device usage, top talkers, and destination networks](docs/screenshots/overview.png)](docs/screenshots/overview.png)
 
-### Traffic Sankey · Midnight
+### Traffic Sankey in the Midnight theme
 
 Follow a device through the services it uses to the networks it contacts. The color key identifies each service. Wider bands carry more bytes. Select a label to isolate its paths, or switch between downloads and uploads.
 
 ![Midnight Sankey linking local devices to services and internet networks by traffic volume](docs/screenshots/sankey.png)
 
-### Conversation · Ocean
+### Conversation in the Ocean theme
 
 Compare bytes, packets, and TCP flags in each direction of a single IPFIX export.
 
 ![Ocean conversation view showing forward and reverse traffic side by side](docs/screenshots/conversation.png)
 
-### Map · Midnight
+### Map in the Midnight theme
 
 Each star represents a remote endpoint. Dotted outlines group stars by network, and wider arcs show higher traffic rates. Select a network to compare downloads and uploads, then scrub the timeline to see when the traffic peaked.
 
@@ -38,7 +38,7 @@ Each star represents a remote endpoint. Dotted outlines group stars by network, 
 
 The demo simulates round-trip times to show how distance works. Live exports lack latency measurements, so Map places live endpoints in the **Unknown Region** and shows their measured traffic.
 
-### Diagnostics · Dark
+### Diagnostics in the Dark theme
 
 Check exporter activity, template status, sequence gaps, and storage errors.
 
